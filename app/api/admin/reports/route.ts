@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/firebase';
+import { initFirebase } from '@/lib/firebase';
 import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore/lite';
 
 export const runtime = 'edge';
@@ -14,6 +14,8 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const { db } = initFirebase();
+
     if (!db) {
       return NextResponse.json({ error: 'Firebase not initialized' }, { status: 500 });
     }
@@ -22,12 +24,22 @@ export async function GET(req: Request) {
     const q = query(reportsRef, orderBy('createdAt', 'desc'), limit(50));
     const snapshot = await getDocs(q);
     
-    const reports = snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
-      // Ensure date is serializable
-      createdAt: doc.data().createdAt?.toDate ? doc.data().createdAt.toDate().toISOString() : new Date().toISOString()
-    }));
+    const reports = snapshot.docs.map(doc => {
+      const data = doc.data();
+      let createdAtStr = data.createdAt;
+      
+      if (data.createdAt && typeof data.createdAt.toDate === 'function') {
+        createdAtStr = data.createdAt.toDate().toISOString();
+      } else if (!data.createdAt) {
+        createdAtStr = new Date().toISOString();
+      }
+
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: createdAtStr
+      };
+    });
 
     return NextResponse.json({ reports });
 

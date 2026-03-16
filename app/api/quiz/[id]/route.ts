@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/firebase';
+import { initFirebase } from '@/lib/firebase';
 import { doc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore/lite';
 
 export const runtime = 'edge';
@@ -7,6 +7,7 @@ export const runtime = 'edge';
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    const { db } = initFirebase();
 
     if (!db) {
        return NextResponse.json({ error: 'Firebase is not initialized. Please configure your Firebase environment variables.' }, { status: 500 });
@@ -35,6 +36,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const { id } = await params;
     const body = await req.json();
     const { title } = body;
+    const { db } = initFirebase();
 
     if (!db) {
       return NextResponse.json({ error: 'Firebase is not initialized' }, { status: 500 });
@@ -57,6 +59,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    const { db } = initFirebase();
 
     if (!db) {
       return NextResponse.json({ error: 'Firebase is not initialized' }, { status: 500 });

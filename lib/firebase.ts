@@ -13,17 +13,24 @@ const firebaseConfig = {
 let app: FirebaseApp | undefined;
 let db: Firestore | undefined;
 
-try {
-  if (typeof window !== 'undefined' || process.env.NEXT_PUBLIC_FIREBASE_API_KEY) {
+export function initFirebase() {
+  try {
+    if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY) {
+      return { app: undefined, db: undefined };
+    }
+
     if (!getApps().length) {
       app = initializeApp(firebaseConfig);
     } else {
       app = getApp();
     }
     db = getFirestore(app);
+    return { app, db };
+  } catch (error) {
+    console.error('Firebase initialization error:', error);
+    return { app: undefined, db: undefined };
   }
-} catch (error) {
-  console.error('Firebase initialization error:', error);
 }
 
+// For backward compatibility but it might be undefined at module load time
 export { app, db };

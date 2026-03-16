@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/firebase';
+import { initFirebase } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore/lite';
 
 export const runtime = 'edge';
@@ -11,6 +11,8 @@ export async function POST(req: Request) {
     if (!quizId || questionIndex === undefined) {
       return NextResponse.json({ error: 'Missing required report fields' }, { status: 400 });
     }
+
+    const { db } = initFirebase();
 
     if (!db) {
        return NextResponse.json({ error: 'Firebase is not initialized.' }, { status: 500 });
