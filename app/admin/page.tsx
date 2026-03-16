@@ -1,0 +1,348 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { Upload, FileText, Loader2, AlertCircle, ArrowLeft, CheckCircle2, Sparkles } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import Link from 'next/link';
+
+export default function AdminPage() {
+  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [authError, setAuthError] = useState(false);
+
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [progressStep, setProgressStep] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    // In a real app, this should be a call to a secure endpoint
+    // For simplicity, we'll check against a hardcoded value (or env)
+    // You should set ADMIN_PASSWORD in your environment variables
+    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
+    
+    if (passwordInput === adminPassword) {
+      setIsAuthorized(true);
+      setAuthError(false);
+      localStorage.setItem('admin_session', adminPassword); // Simple persistent session
+    } else {
+      setAuthError(true);
+    }
+  };
+
+  // Check for existing session
+  useEffect(() => {
+    const session = localStorage.getItem('admin_session');
+    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
+    if (session === adminPassword) {
+      setIsAuthorized(true);
+    }
+  }, []);
+
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-50 flex items-center justify-center p-4">
+        <div className="absolute inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
+        <motion.div 
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="relative z-10 max-w-md w-full bg-white/[0.02] border border-white/10 rounded-3xl p-8 backdrop-blur-xl shadow-2xl"
+        >
+          <div className="text-center mb-8">
+            <div className="w-16 h-16 bg-indigo-500/10 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-indigo-500/20">
+              <Sparkles className="w-8 h-8 text-indigo-400" />
+            </div>
+            <h1 className="text-2xl font-bold">Admin Access</h1>
+            <p className="text-slate-400 mt-2">Enter the admin password to continue.</p>
+          </div>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <input
+              type="password"
+              placeholder="Admin Password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              className={`w-full px-4 py-3 bg-white/5 border rounded-xl text-white outline-none transition-all ${authError ? 'border-red-500' : 'border-white/10 focus:border-indigo-500'}`}
+              autoFocus
+            />
+            {authError && <p className="text-red-400 text-sm">Incorrect password. Please try again.</p>}
+            <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-medium transition-colors">
+              Enter Dashboard
+            </button>
+          </form>
+        </motion.div>
+      </div>
+    );
+  }
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      setFile(e.target.files[0]);
+      setError(null);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      const droppedFile = e.dataTransfer.files[0];
+      if (droppedFile.type === 'application/pdf') {
+        setFile(droppedFile);
+        setError(null);
+      } else {
+        setError('Please upload a PDF file.');
+      }
+    }
+  };
+
+  const fileToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          const base64 = reader.result.split(',')[1];
+          resolve(base64);
+        } else {
+          reject(new Error('Failed to read file'));
+        }
+      };
+      reader.onerror = error => reject(error);
+    });
+  };
+
+  const handleUpload = async () => {
+    if (!file) return;
+
+    setLoading(true);
+    setError(null);
+    setProgressStep('Reading PDF file...');
+
+    try {
+      const base64Data = await fileToBase64(file);
+      
+      // Phase 1: Extraction
+      setProgressStep('Extracting questions from PDF...');
+      
+      const extractRes = await fetch('/api/process-pdf/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base64Data,
+          fileName: file.name
+        })
+      });
+
+      const extractData = await extractRes.json();
+      
+      if (!extractRes.ok) {
+        throw new Error(extractData.error || 'Failed to extract questions with Gemini');
+      }
+
+      const extractedQuestions = extractData.questions;
+
+      // Phase 2: Solution Generation
+      setProgressStep(`Generating solutions for ${extractedQuestions.length} questions...`);
+
+      const solveRes = await fetch('/api/process-pdf/solve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          questions: extractedQuestions
+        })
+      });
+
+      const solveData = await solveRes.json();
+
+      if (!solveRes.ok) {
+        throw new Error(solveData.error || 'Failed to generate solutions');
+      }
+
+      const questions = solveData.questions;
+
+      setProgressStep(`Found ${questions.length} questions. Saving quiz...`);
+
+      // Save the generated quiz
+      const saveRes = await fetch('/api/save-quiz', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ 
+          title: title || file.name.replace('.pdf', ''),
+          questions 
+        }),
+      });
+
+      const saveData = await saveRes.json();
+
+      if (!saveRes.ok) {
+        throw new Error(saveData.error || 'Failed to save quiz');
+      }
+
+      setProgressStep('Done! Redirecting...');
+      
+      setTimeout(() => {
+        router.push(`/quiz/${saveData.quizId}`);
+      }, 500);
+
+    } catch (err: any) {
+      console.error('Upload error:', err);
+      setError(err.message || 'An error occurred while processing the PDF.');
+      setLoading(false);
+      setProgressStep('');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 flex flex-col items-center justify-center p-4 relative">
+      {/* Background Pattern */}
+      <div className="absolute inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
+      
+      {/* Ambient glowing orbs */}
+      <div className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-indigo-600/10 blur-[150px] pointer-events-none" />
+      <div className="absolute bottom-0 left-0 w-[500px] h-[500px] rounded-full bg-blue-600/10 blur-[150px] pointer-events-none" />
+
+      <motion.div 
+        initial={{ opacity: 0, y: 20, scale: 0.95 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        className="relative z-10 max-w-xl w-full bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-8 backdrop-blur-xl"
+      >
+        <div className="flex items-center justify-between">
+          <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors">
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Home
+          </Link>
+          <div className="flex items-center space-x-3">
+            <Link href="/admin/reports" className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center hover:bg-orange-500/20 transition-all shadow-sm">
+              <AlertCircle className="w-3.5 h-3.5 mr-1.5" />
+              Reports
+            </Link>
+            <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center">
+              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+              Admin Portal
+            </div>
+          </div>
+        </div>
+
+        <div className="text-center space-y-3">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/10 text-indigo-400 mb-2 ring-1 ring-inset ring-indigo-500/20 shadow-inner">
+            <FileText className="w-8 h-8" />
+          </div>
+          <h1 className="text-3xl font-bold tracking-tight text-white">Upload DPP PDF</h1>
+          <p className="text-slate-400 max-w-md mx-auto">
+            Our AI will read your PDF, extract multiple-choice questions, correctly identify options, and generate detailed solutions.
+          </p>
+        </div>
+
+        <div className="space-y-5">
+          <div>
+            <label htmlFor="title" className="block text-sm font-medium text-slate-300 mb-2">
+              Quiz Title (Optional)
+            </label>
+            <input
+              type="text"
+              id="title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g., Physics Chapter 1 DPP"
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
+            />
+          </div>
+
+          <div 
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={handleDrop}
+            className={`border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-300 relative overflow-hidden group ${
+              file ? 'border-indigo-500 bg-indigo-500/5' : 'border-white/10 hover:border-indigo-500/50 hover:bg-white/5'
+            }`}
+          >
+            <input 
+              type="file" 
+              accept="application/pdf" 
+              onChange={handleFileChange} 
+              className="hidden" 
+              id="file-upload" 
+              disabled={loading}
+            />
+            <label 
+              htmlFor="file-upload"
+              className={`cursor-pointer flex flex-col items-center justify-center space-y-4 ${loading ? 'pointer-events-none opacity-50' : ''}`}
+            >
+              {file ? (
+                <>
+                  <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center">
+                    <CheckCircle2 className="w-8 h-8 text-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="text-indigo-300 font-medium text-lg">{file.name}</div>
+                    <div className="text-slate-500 text-sm mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB PDF Document</div>
+                  </div>
+                  {!loading && (
+                    <div className="text-xs text-indigo-400/70 hover:text-indigo-400 mt-2 underline">
+                      Click to choose a different file
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                    <Upload className="w-8 h-8 text-slate-400 group-hover:text-indigo-400 transition-colors" />
+                  </div>
+                  <div>
+                    <div className="text-slate-200 font-medium text-lg">Click to upload or drag & drop</div>
+                    <div className="text-slate-500 text-sm mt-1">PDF files only (max 50MB recommended)</div>
+                  </div>
+                </>
+              )}
+            </label>
+          </div>
+        </div>
+
+        <AnimatePresence>
+          {error && (
+            <motion.div 
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="flex items-center space-x-3 text-red-400 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-sm"
+            >
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <span>{error}</span>
+            </motion.div>
+          )}
+
+          {loading && (
+            <motion.div 
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-xl flex flex-col items-center justify-center space-y-3"
+            >
+              <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+              <p className="text-indigo-300 text-sm font-medium animate-pulse">{progressStep}</p>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <button
+          onClick={handleUpload}
+          disabled={!file || loading}
+          className="relative w-full overflow-hidden flex items-center justify-center py-4 px-4 rounded-xl text-white font-medium bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all duration-300 shadow-lg shadow-indigo-500/25"
+        >
+          {loading ? (
+            <span className="flex items-center">
+              Processing PDF...
+            </span>
+          ) : (
+            <span className="flex items-center">
+              <Sparkles className="w-5 h-5 mr-2" />
+              Generate Magic Quiz
+            </span>
+          )}
+        </button>
+      </motion.div>
+    </div>
+  );
+}

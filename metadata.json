@@ -1,0 +1,5 @@
+{
+  "name": "DPP Quiz Generator",
+  "description": "Upload PDF Daily Practice Problems (DPPs) and convert them into interactive web-based quizzes with solutions using Gemini AI.",
+  "requestFramePermissions": []
+}
