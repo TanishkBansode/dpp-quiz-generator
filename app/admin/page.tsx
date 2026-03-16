@@ -2,9 +2,16 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Upload, FileText, Loader2, AlertCircle, ArrowLeft, CheckCircle2, Sparkles } from 'lucide-react';
+import { Upload, FileText, Loader2, AlertCircle, ArrowLeft, CheckCircle2, Sparkles, Trash2, Pencil, X, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Link from 'next/link';
+
+interface QuizMeta {
+  id: string;
+  title: string;
+  createdAt: string;
+  questionCount: number;
+}
 
 export default function AdminPage() {
   const [isAuthorized, setIsAuthorized] = useState(false);
@@ -16,25 +23,47 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(false);
   const [progressStep, setProgressStep] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  
+  const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
+  const [loadingQuizzes, setLoadingQuizzes] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [newTitle, setNewTitle] = useState('');
+  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+
   const router = useRouter();
+
+  const fetchQuizzes = async () => {
+    setLoadingQuizzes(true);
+    try {
+      const res = await fetch('/api/quizzes');
+      const data = await res.json();
+      setQuizzes(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to fetch quizzes:', err);
+    } finally {
+      setLoadingQuizzes(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthorized) {
+      fetchQuizzes();
+    }
+  }, [isAuthorized]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    // In a real app, this should be a call to a secure endpoint
-    // For simplicity, we'll check against a hardcoded value (or env)
-    // You should set ADMIN_PASSWORD in your environment variables
     const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
     
     if (passwordInput === adminPassword) {
       setIsAuthorized(true);
       setAuthError(false);
-      localStorage.setItem('admin_session', adminPassword); // Simple persistent session
+      localStorage.setItem('admin_session', adminPassword);
     } else {
       setAuthError(true);
     }
   };
 
-  // Check for existing session
   useEffect(() => {
     const session = localStorage.getItem('admin_session');
     const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
@@ -42,6 +71,37 @@ export default function AdminPage() {
       setIsAuthorized(true);
     }
   }, []);
+
+  const handleRename = async (id: string) => {
+    if (!newTitle.trim()) return;
+    try {
+      const res = await fetch(`/api/quiz/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newTitle }),
+      });
+      if (res.ok) {
+        setQuizzes(quizzes.map(q => q.id === id ? { ...q, title: newTitle } : q));
+        setEditingId(null);
+      }
+    } catch (err) {
+      console.error('Failed to rename quiz:', err);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      const res = await fetch(`/api/quiz/${id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setQuizzes(quizzes.filter(q => q.id !== id));
+        setIsDeletingId(null);
+      }
+    } catch (err) {
+      console.error('Failed to delete quiz:', err);
+    }
+  };
 
   if (!isAuthorized) {
     return (
@@ -183,11 +243,15 @@ export default function AdminPage() {
         throw new Error(saveData.error || 'Failed to save quiz');
       }
 
-      setProgressStep('Done! Redirecting...');
+      setProgressStep('Done! Refreshing quiz list...');
+      fetchQuizzes();
+      setLoading(false);
+      setFile(null);
+      setTitle('');
       
       setTimeout(() => {
-        router.push(`/quiz/${saveData.quizId}`);
-      }, 500);
+        setProgressStep('');
+      }, 2000);
 
     } catch (err: any) {
       console.error('Upload error:', err);
@@ -198,7 +262,7 @@ export default function AdminPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 flex flex-col items-center justify-center p-4 relative">
+    <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 flex flex-col items-center py-12 px-4 relative">
       {/* Background Pattern */}
       <div className="absolute inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
       
@@ -206,143 +270,245 @@ export default function AdminPage() {
       <div className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-indigo-600/10 blur-[150px] pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-[500px] h-[500px] rounded-full bg-blue-600/10 blur-[150px] pointer-events-none" />
 
-      <motion.div 
-        initial={{ opacity: 0, y: 20, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="relative z-10 max-w-xl w-full bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-8 backdrop-blur-xl"
-      >
-        <div className="flex items-center justify-between">
-          <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors">
-            <ArrowLeft className="w-4 h-4 mr-1.5" /> Home
-          </Link>
-          <div className="flex items-center space-x-3">
-            <Link href="/admin/reports" className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center hover:bg-orange-500/20 transition-all shadow-sm">
-              <AlertCircle className="w-3.5 h-3.5 mr-1.5" />
-              Reports
+      <div className="w-full max-w-4xl space-y-12 relative z-10">
+        <motion.div 
+          initial={{ opacity: 0, y: 20, scale: 0.95 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-8 backdrop-blur-xl"
+        >
+          <div className="flex items-center justify-between">
+            <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors">
+              <ArrowLeft className="w-4 h-4 mr-1.5" /> Home
             </Link>
-            <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center">
-              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-              Admin Portal
+            <div className="flex items-center space-x-3">
+              <Link href="/admin/reports" className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center hover:bg-orange-500/20 transition-all shadow-sm">
+                <AlertCircle className="w-3.5 h-3.5 mr-1.5" />
+                Reports
+              </Link>
+              <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center">
+                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                Admin Portal
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="text-center space-y-3">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/10 text-indigo-400 mb-2 ring-1 ring-inset ring-indigo-500/20 shadow-inner">
-            <FileText className="w-8 h-8" />
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">Upload DPP PDF</h1>
-          <p className="text-slate-400 max-w-md mx-auto">
-            Our AI will read your PDF, extract multiple-choice questions, correctly identify options, and generate detailed solutions.
-          </p>
-        </div>
-
-        <div className="space-y-5">
-          <div>
-            <label htmlFor="title" className="block text-sm font-medium text-slate-300 mb-2">
-              Quiz Title (Optional)
-            </label>
-            <input
-              type="text"
-              id="title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Physics Chapter 1 DPP"
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
-            />
+          <div className="text-center space-y-3">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/10 text-indigo-400 mb-2 ring-1 ring-inset ring-indigo-500/20 shadow-inner">
+              <FileText className="w-8 h-8" />
+            </div>
+            <h1 className="text-3xl font-bold tracking-tight text-white">Upload DPP PDF</h1>
           </div>
 
-          <div 
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-300 relative overflow-hidden group ${
-              file ? 'border-indigo-500 bg-indigo-500/5' : 'border-white/10 hover:border-indigo-500/50 hover:bg-white/5'
-            }`}
-          >
-            <input 
-              type="file" 
-              accept="application/pdf" 
-              onChange={handleFileChange} 
-              className="hidden" 
-              id="file-upload" 
-              disabled={loading}
-            />
-            <label 
-              htmlFor="file-upload"
-              className={`cursor-pointer flex flex-col items-center justify-center space-y-4 ${loading ? 'pointer-events-none opacity-50' : ''}`}
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="title" className="block text-sm font-medium text-slate-300 mb-2">
+                Quiz Title (Optional)
+              </label>
+              <input
+                type="text"
+                id="title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Physics Chapter 1 DPP"
+                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
+              />
+            </div>
+
+            <div 
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleDrop}
+              className={`border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-300 relative overflow-hidden group ${
+                file ? 'border-indigo-500 bg-indigo-500/5' : 'border-white/10 hover:border-indigo-500/50 hover:bg-white/5'
+              }`}
             >
-              {file ? (
-                <>
-                  <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center">
-                    <CheckCircle2 className="w-8 h-8 text-indigo-400" />
-                  </div>
-                  <div>
-                    <div className="text-indigo-300 font-medium text-lg">{file.name}</div>
-                    <div className="text-slate-500 text-sm mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB PDF Document</div>
-                  </div>
-                  {!loading && (
-                    <div className="text-xs text-indigo-400/70 hover:text-indigo-400 mt-2 underline">
-                      Click to choose a different file
+              <input 
+                type="file" 
+                accept="application/pdf" 
+                onChange={handleFileChange} 
+                className="hidden" 
+                id="file-upload" 
+                disabled={loading}
+              />
+              <label 
+                htmlFor="file-upload"
+                className={`cursor-pointer flex flex-col items-center justify-center space-y-4 ${loading ? 'pointer-events-none opacity-50' : ''}`}
+              >
+                {file ? (
+                  <>
+                    <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center">
+                      <CheckCircle2 className="w-8 h-8 text-indigo-400" />
                     </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                    <Upload className="w-8 h-8 text-slate-400 group-hover:text-indigo-400 transition-colors" />
-                  </div>
-                  <div>
-                    <div className="text-slate-200 font-medium text-lg">Click to upload or drag & drop</div>
-                    <div className="text-slate-500 text-sm mt-1">PDF files only (max 50MB recommended)</div>
-                  </div>
-                </>
-              )}
-            </label>
+                    <div>
+                      <div className="text-indigo-300 font-medium text-lg">{file.name}</div>
+                      <div className="text-slate-500 text-sm mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB PDF Document</div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                      <Upload className="w-8 h-8 text-slate-400 group-hover:text-indigo-400 transition-colors" />
+                    </div>
+                    <div>
+                      <div className="text-slate-200 font-medium text-lg">Click to upload or drag & drop</div>
+                      <div className="text-slate-500 text-sm mt-1">PDF files only (max 50MB recommended)</div>
+                    </div>
+                  </>
+                )}
+              </label>
+            </div>
           </div>
-        </div>
 
-        <AnimatePresence>
-          {error && (
-            <motion.div 
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="flex items-center space-x-3 text-red-400 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-sm"
-            >
-              <AlertCircle className="w-5 h-5 shrink-0" />
-              <span>{error}</span>
-            </motion.div>
-          )}
+          <AnimatePresence>
+            {error && (
+              <motion.div 
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="flex items-center space-x-3 text-red-400 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-sm"
+              >
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                <span>{error}</span>
+              </motion.div>
+            )}
 
-          {loading && (
-            <motion.div 
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-xl flex flex-col items-center justify-center space-y-3"
-            >
-              <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
-              <p className="text-indigo-300 text-sm font-medium animate-pulse">{progressStep}</p>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            {loading && (
+              <motion.div 
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-xl flex flex-col items-center justify-center space-y-3"
+              >
+                <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+                <p className="text-indigo-300 text-sm font-medium animate-pulse">{progressStep}</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-        <button
-          onClick={handleUpload}
-          disabled={!file || loading}
-          className="relative w-full overflow-hidden flex items-center justify-center py-4 px-4 rounded-xl text-white font-medium bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all duration-300 shadow-lg shadow-indigo-500/25"
+          <button
+            onClick={handleUpload}
+            disabled={!file || loading}
+            className="relative w-full overflow-hidden flex items-center justify-center py-4 px-4 rounded-xl text-white font-medium bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all duration-300 shadow-lg shadow-indigo-500/25"
+          >
+            {loading ? (
+              <span className="flex items-center">
+                Processing PDF...
+              </span>
+            ) : (
+              <span className="flex items-center">
+                <Sparkles className="w-5 h-5 mr-2" />
+                Generate Magic Quiz
+              </span>
+            )}
+          </button>
+        </motion.div>
+
+        {/* Manage Quizzes Section */}
+        <motion.div 
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-6 backdrop-blur-xl"
         >
-          {loading ? (
-            <span className="flex items-center">
-              Processing PDF...
-            </span>
+          <div className="flex items-center justify-between border-b border-white/5 pb-6">
+            <h2 className="text-2xl font-bold text-white">Manage Quizzes</h2>
+            <div className="text-xs font-semibold text-slate-500 bg-white/5 px-3 py-1.5 rounded-full border border-white/5">
+              {quizzes.length} Total
+            </div>
+          </div>
+
+          {loadingQuizzes ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+            </div>
+          ) : quizzes.length === 0 ? (
+            <div className="text-center py-10 text-slate-500">
+              No quizzes available to manage.
+            </div>
           ) : (
-            <span className="flex items-center">
-              <Sparkles className="w-5 h-5 mr-2" />
-              Generate Magic Quiz
-            </span>
+            <div className="divide-y divide-white/5">
+              {quizzes.map((quiz) => (
+                <div key={quiz.id} className="py-4 flex items-center justify-between group">
+                  <div className="flex-grow mr-4">
+                    {editingId === quiz.id ? (
+                      <div className="flex items-center space-x-2">
+                        <input
+                          type="text"
+                          value={newTitle}
+                          onChange={(e) => setNewTitle(e.target.value)}
+                          className="flex-grow bg-white/10 border border-indigo-500 rounded px-3 py-1 text-white outline-none focus:ring-1 focus:ring-indigo-500"
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleRename(quiz.id);
+                            if (e.key === 'Escape') setEditingId(null);
+                          }}
+                        />
+                        <button 
+                          onClick={() => handleRename(quiz.id)}
+                          className="p-1.5 text-green-400 hover:bg-green-400/10 rounded-md transition-colors"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button 
+                          onClick={() => setEditingId(null)}
+                          className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-md transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col">
+                        <h3 className="text-lg font-medium text-slate-200">{quiz.title}</h3>
+                        <p className="text-xs text-slate-500">
+                          {quiz.questionCount} Questions • {new Date(quiz.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  
+                  <div className="flex items-center space-x-2">
+                    {isDeletingId === quiz.id ? (
+                      <div className="flex items-center bg-red-500/10 border border-red-500/20 rounded-lg p-1">
+                        <span className="text-xs text-red-400 px-2 font-medium">Confirm?</span>
+                        <button 
+                          onClick={() => handleDelete(quiz.id)}
+                          className="p-1.5 bg-red-500 text-white rounded-md hover:bg-red-600 transition-colors shadow-sm"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                        <button 
+                          onClick={() => setIsDeletingId(null)}
+                          className="p-1.5 text-slate-400 hover:text-white transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : editingId !== quiz.id && (
+                      <>
+                        <button 
+                          onClick={() => {
+                            setEditingId(quiz.id);
+                            setNewTitle(quiz.title);
+                          }}
+                          className="p-2 text-slate-400 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-xl transition-all"
+                          title="Rename Quiz"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button 
+                          onClick={() => setIsDeletingId(quiz.id)}
+                          className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-xl transition-all"
+                          title="Delete Quiz"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
-        </button>
-      </motion.div>
+        </motion.div>
+      </div>
     </div>
   );
 }
