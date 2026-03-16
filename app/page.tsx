@@ -18,13 +18,26 @@ export default function Home() {
 
   useEffect(() => {
     fetch('/api/quizzes')
-      .then(res => res.json())
+      .then(async res => {
+        if (!res.ok) {
+          const text = await res.text();
+          console.error(`API Error (${res.status}): ${text.substring(0, 100)}`);
+          throw new Error(`Failed to fetch quizzes: ${res.status}`);
+        }
+        const contentType = res.headers.get('content-type');
+        if (!contentType || !contentType.includes('application/json')) {
+          const text = await res.text();
+          console.error(`Expected JSON but got: ${text.substring(0, 100)}`);
+          throw new Error('API returned non-JSON response');
+        }
+        return res.json();
+      })
       .then(data => {
         setQuizzes(data);
         setLoading(false);
       })
       .catch(err => {
-        console.error(err);
+        console.error('Fetch error:', err);
         setLoading(false);
       });
   }, []);

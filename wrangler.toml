@@ -1,17 +1,10 @@
 name = "dpp-quiz-generator"
 compatibility_date = "2024-04-03"
 compatibility_flags = ["nodejs_compat"]
-pages_build_output_dir = ".vercel/output/static"
+pages_build_output_dir = ".vercel/output"
 
 [vars]
-# Add your environment variables here for local development (pages:dev)
-# For deployment, add these in the Cloudflare Dashboard!
-GEMINI_API_KEY = "AIzaSyApkBcM5Ivez3dWwgu684Sm8_BYJjhUlfI"
-NEXT_PUBLIC_FIREBASE_API_KEY = "AIzaSyCeGfmGU9jfsZpClykUgzE5x4F2yyOBMy4"
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN = "wangchuk-c9599.firebaseapp.com"
-NEXT_PUBLIC_FIREBASE_PROJECT_ID = "wangchuk-c9599"
-NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET = "wangchuk-c9599.firebasestorage.app"
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID = "765430883796"
-NEXT_PUBLIC_FIREBASE_APP_ID = "1:765430883796:web:862b9d0bf2b432c69f6241"
+# For local development only. 
+# For production, add these in the Cloudflare Dashboard -> Settings -> Variables!
 NEXT_PUBLIC_ADMIN_PASSWORD = "admin123"
 ADMIN_PASSWORD = "admin123"

@@ -36,9 +36,13 @@ export default function AdminPage() {
     setLoadingQuizzes(true);
     try {
       const res = await fetch('/api/quizzes');
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Failed to fetch: ${res.status} ${text.substring(0, 50)}`);
+      }
       const data = await res.json();
       setQuizzes(Array.isArray(data) ? data : []);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch quizzes:', err);
     } finally {
       setLoadingQuizzes(false);
@@ -196,12 +200,12 @@ export default function AdminPage() {
         })
       });
 
-      const extractData = await extractRes.json();
-      
       if (!extractRes.ok) {
-        throw new Error(extractData.error || 'Failed to extract questions with Gemini');
+        const text = await extractRes.text();
+        throw new Error(`Extraction failed (${extractRes.status}): ${text.substring(0, 100)}`);
       }
 
+      const extractData = await extractRes.json();
       const extractedQuestions = extractData.questions;
 
       // Phase 2: Solution Generation
@@ -215,12 +219,12 @@ export default function AdminPage() {
         })
       });
 
-      const solveData = await solveRes.json();
-
       if (!solveRes.ok) {
-        throw new Error(solveData.error || 'Failed to generate solutions');
+        const text = await solveRes.text();
+        throw new Error(`Solving failed (${solveRes.status}): ${text.substring(0, 100)}`);
       }
 
+      const solveData = await solveRes.json();
       const questions = solveData.questions;
 
       setProgressStep(`Found ${questions.length} questions. Saving quiz...`);
@@ -237,11 +241,12 @@ export default function AdminPage() {
         }),
       });
 
-      const saveData = await saveRes.json();
-
       if (!saveRes.ok) {
-        throw new Error(saveData.error || 'Failed to save quiz');
+        const text = await saveRes.text();
+        throw new Error(`Saving failed (${saveRes.status}): ${text.substring(0, 100)}`);
       }
+
+      const saveData = await saveRes.json();
 
       setProgressStep('Done! Refreshing quiz list...');
       fetchQuizzes();
