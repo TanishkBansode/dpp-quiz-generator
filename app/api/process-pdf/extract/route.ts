@@ -20,7 +20,7 @@ export async function POST(req: Request) {
 
     // Phase 1: Extraction Only
     const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
+      model: 'gemini-3.1-flash-lite-preview',
       contents: [
         {
           inlineData: {

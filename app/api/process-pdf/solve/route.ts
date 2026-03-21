@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 export const runtime = 'edge';
 
@@ -26,27 +26,38 @@ Output JSON: { "solution": "Markdown structured solution...", "correctOption": "
 `;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
+      model: 'gemini-3.1-flash-lite-preview',
       contents: [{ text: prompt }],
       config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            solution: { type: Type.STRING },
-            correctOption: { type: Type.STRING, enum: ['A', 'B', 'C', 'D'] },
-          },
-          required: ['solution', 'correctOption'],
-        },
+        tools: [{ googleSearch: {} }],
       },
     });
 
-    const result = JSON.parse(response.text || '{}');
+    const rawText = response.text || '';
+    
+    // Extract JSON from response (search grounding returns free text, not structured JSON)
+    let result: any = {};
+    try {
+      // Try parsing the whole response as JSON first
+      result = JSON.parse(rawText);
+    } catch {
+      // Try extracting JSON from a code block
+      const jsonMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (jsonMatch) {
+        result = JSON.parse(jsonMatch[1].trim());
+      } else {
+        // Try finding a JSON object in the text
+        const objMatch = rawText.match(/\{[\s\S]*"solution"[\s\S]*"correctOption"[\s\S]*\}/);
+        if (objMatch) {
+          result = JSON.parse(objMatch[0]);
+        }
+      }
+    }
     
     return {
       ...questionData,
-      solution: result.solution,
-      correctOption: result.correctOption || questionData.correctOption, // Fallback to existing if null
+      solution: result.solution || rawText,
+      correctOption: result.correctOption || questionData.correctOption,
     };
   } catch (error) {
     console.error('Error solving question:', error);

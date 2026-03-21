@@ -208,24 +208,32 @@ export default function AdminPage() {
       const extractData = await extractRes.json();
       const extractedQuestions = extractData.questions;
 
-      // Phase 2: Solution Generation
-      setProgressStep(`Generating solutions for ${extractedQuestions.length} questions...`);
+      // Phase 2: Solution Generation (with client-side batching to avoid timeouts)
+      const allSolvedQuestions = [];
+      const solveChunkSize = 15; // Process 15 questions per API call
 
-      const solveRes = await fetch('/api/process-pdf/solve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          questions: extractedQuestions
-        })
-      });
+      for (let i = 0; i < extractedQuestions.length; i += solveChunkSize) {
+        const chunk = extractedQuestions.slice(i, i + solveChunkSize);
+        setProgressStep(`Generating solutions: ${i + 1}-${Math.min(i + solveChunkSize, extractedQuestions.length)} of ${extractedQuestions.length}...`);
 
-      if (!solveRes.ok) {
-        const text = await solveRes.text();
-        throw new Error(`Solving failed (${solveRes.status}): ${text.substring(0, 100)}`);
+        const solveRes = await fetch('/api/process-pdf/solve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            questions: chunk
+          })
+        });
+
+        if (!solveRes.ok) {
+          const text = await solveRes.text();
+          throw new Error(`Solving failed at batch ${i/solveChunkSize + 1} (${solveRes.status}): ${text.substring(0, 100)}`);
+        }
+
+        const solveData = await solveRes.json();
+        allSolvedQuestions.push(...solveData.questions);
       }
 
-      const solveData = await solveRes.json();
-      const questions = solveData.questions;
+      const questions = allSolvedQuestions;
 
       setProgressStep(`Found ${questions.length} questions. Saving quiz...`);
 
