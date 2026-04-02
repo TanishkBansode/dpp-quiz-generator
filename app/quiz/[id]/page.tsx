@@ -21,6 +21,7 @@ interface Question {
   };
   correctOption: string;
   solution: string;
+  pendingReportsCount?: number;
 }
 
 export default function QuizPage() {
@@ -412,6 +413,14 @@ export default function QuizPage() {
               className="bg-white/[0.02] rounded-3xl shadow-2xl border border-white/5 overflow-hidden backdrop-blur-xl"
             >
               <div className="p-5 sm:p-10">
+                {currentQuestion.pendingReportsCount ? currentQuestion.pendingReportsCount > 0 && (
+                  <div className="mb-6 bg-orange-500/10 border border-orange-500/20 px-5 py-4 rounded-2xl flex items-start space-x-3 text-orange-400 shadow-sm shadow-orange-500/5">
+                    <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                    <p className="text-sm font-medium leading-relaxed">
+                      {currentQuestion.pendingReportsCount} {currentQuestion.pendingReportsCount === 1 ? 'person has' : 'people have'} reported an error in this question. An admin is currently reviewing it.
+                    </p>
+                  </div>
+                ) : null}
                 <div className="text-xl sm:text-2xl font-medium text-white mb-8 sm:mb-10 leading-relaxed tracking-normal overflow-x-auto overflow-y-hidden max-w-full pb-2">
                   <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                     {currentQuestion.question}

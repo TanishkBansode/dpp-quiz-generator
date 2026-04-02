@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { initFirebase } from '@/lib/firebase';
-import { doc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore/lite';
+import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore/lite';
 
 export const runtime = 'edge';
 
@@ -21,6 +21,33 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       if (data.createdAt?.toDate) {
         data.createdAt = data.createdAt.toDate().toISOString();
       }
+
+      // Fetch pending reports for this quiz
+      try {
+        const reportsRef = collection(db, 'reports');
+        const q = query(reportsRef, where('quizId', '==', id), where('status', '==', 'pending'));
+        const reportsSnap = await getDocs(q);
+        
+        // Count reports per questionIndex
+        const reportCounts: Record<number, number> = {};
+        reportsSnap.forEach((reportDoc) => {
+          const reportData = reportDoc.data();
+          if (reportData.questionIndex !== undefined) {
+             reportCounts[reportData.questionIndex] = (reportCounts[reportData.questionIndex] || 0) + 1;
+          }
+        });
+
+        // Add pendingReportsCount to questions
+        if (data.questions && Array.isArray(data.questions)) {
+          data.questions = data.questions.map((q: any, idx: number) => ({
+             ...q,
+             pendingReportsCount: reportCounts[idx] || 0
+          }));
+        }
+      } catch (err) {
+        console.error("Error fetching reports count:", err);
+      }
+
       return NextResponse.json(data);
     }
 

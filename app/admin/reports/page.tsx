@@ -24,6 +24,10 @@ export default function AdminReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAuthorized, setIsAuthorized] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [manualResolveId, setManualResolveId] = useState<string | null>(null);
+  const [manualOption, setManualOption] = useState<string>('A');
+  const [manualSolution, setManualSolution] = useState<string>('');
   const router = useRouter();
 
   useEffect(() => {
@@ -56,6 +60,42 @@ export default function AdminReportsPage() {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResolve = async (id: string, action: 'regenerate' | 'manual') => {
+    setResolvingId(id);
+    try {
+      const session = localStorage.getItem('admin_session');
+      const body: any = { action };
+      if (action === 'manual') {
+         body.correctOption = manualOption;
+         body.solution = manualSolution;
+      }
+      const res = await fetch(`/api/admin/reports/${id}/resolve`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+         const data = await res.json();
+         throw new Error(data.error || 'Failed to resolve');
+      }
+      
+      setReports(reports.filter(r => r.id !== id));
+      if (action === 'manual') {
+        setManualResolveId(null);
+        setManualSolution('');
+        setManualOption('A');
+      }
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setResolvingId(null);
     }
   };
 
@@ -135,18 +175,69 @@ export default function AdminReportsPage() {
                       </div>
                     </div>
                   </div>
-
-                  <Link 
-                    href={`/quiz/${report.quizId}`}
-                    target="_blank"
-                    className="flex items-center justify-center p-4 rounded-2xl bg-white/5 border border-white/10 text-indigo-400 hover:bg-indigo-500/10 hover:border-indigo-500/30 transition-all shrink-0 group"
-                  >
-                    <div className="flex flex-col items-center">
-                      <ExternalLink className="w-6 h-6 mb-2" />
+                  
+                  <div className="flex flex-col gap-3 shrink-0 md:w-48">
+                    <Link 
+                      href={`/quiz/${report.quizId}`}
+                      target="_blank"
+                      className="flex items-center justify-center p-3 rounded-xl bg-white/5 border border-white/10 text-indigo-400 hover:bg-indigo-500/10 hover:border-indigo-500/30 transition-all group"
+                    >
+                      <ExternalLink className="w-4 h-4 mr-2" />
                       <span className="text-xs font-bold uppercase tracking-wider">View Quiz</span>
-                    </div>
-                  </Link>
+                    </Link>
+                    
+                    <button 
+                      onClick={() => handleResolve(report.id, 'regenerate')}
+                      disabled={resolvingId === report.id}
+                      className="flex items-center justify-center p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 hover:bg-indigo-500/20 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {resolvingId === report.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
+                      <span className="text-xs font-bold uppercase tracking-wider">Regenerate</span>
+                    </button>
+
+                    <button 
+                      onClick={() => setManualResolveId(manualResolveId === report.id ? null : report.id)}
+                      className="flex items-center justify-center p-3 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-400 hover:bg-orange-500/20 transition-all cursor-pointer"
+                    >
+                      <span className="text-xs font-bold uppercase tracking-wider">{manualResolveId === report.id ? 'Cancel Manual' : 'Manual Resolve'}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {manualResolveId === report.id && (
+                  <div className="mt-6 p-6 bg-black/40 rounded-2xl border border-white/5 space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Correct Option</label>
+                      <select 
+                        value={manualOption} 
+                        onChange={e => setManualOption(e.target.value)}
+                        className="w-full sm:w-32 bg-slate-900 border border-white/10 rounded-xl px-4 py-2 text-white outline-none focus:border-orange-500/50"
+                      >
+                        <option value="A">A</option>
+                        <option value="B">B</option>
+                        <option value="C">C</option>
+                        <option value="D">D</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">New Solution (Markdown/LaTeX)</label>
+                      <textarea 
+                        value={manualSolution} 
+                        onChange={e => setManualSolution(e.target.value)}
+                        className="w-full h-32 bg-slate-900 border border-white/10 rounded-xl p-4 text-white outline-none focus:border-orange-500/50 custom-scrollbar resize-none"
+                        placeholder="Enter the correct solution..."
+                      />
+                    </div>
+                    <button 
+                      onClick={() => handleResolve(report.id, 'manual')}
+                      disabled={resolvingId === report.id || !manualSolution.trim()}
+                      className="bg-orange-600 hover:bg-orange-500 text-white px-6 py-2.5 rounded-xl text-sm font-bold shadow-lg shadow-orange-900/20 disabled:opacity-50 transition-colors flex items-center"
+                    >
+                      {resolvingId === report.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                      Submit Resolution
+                    </button>
+                  </div>
+                )}
               </motion.div>
             ))}
           </div>
