@@ -11,16 +11,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'No PDF data provided' }, { status: 400 });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    const apiKeyRaw = process.env.GEMINI_API_KEY;
+    if (!apiKeyRaw || apiKeyRaw === 'your_gemini_api_key_here') {
        return NextResponse.json({ error: 'Please configure your Gemini API key in the environment variables.' }, { status: 500 });
     }
+    const apiKeys = apiKeyRaw.split(',').map(k => k.trim()).filter(Boolean);
+    if (apiKeys.length === 0) {
+       return NextResponse.json({ error: 'No valid API Keys found' }, { status: 500 });
+    }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey: apiKeys[0] });
 
     // Phase 1: Extraction Only
     const response = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite-preview',
+      model: 'gemini-3-flash-preview',
       contents: [
         {
           inlineData: {

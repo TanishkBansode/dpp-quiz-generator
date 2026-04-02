@@ -24,6 +24,9 @@ export default function AdminPage() {
   const [progressStep, setProgressStep] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   
+  const [extractOnly, setExtractOnly] = useState(false);
+  const [generatingSolutionsId, setGeneratingSolutionsId] = useState<string | null>(null);
+  
   const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
   const [loadingQuizzes, setLoadingQuizzes] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -208,32 +211,47 @@ export default function AdminPage() {
       const extractData = await extractRes.json();
       const extractedQuestions = extractData.questions;
 
-      // Phase 2: Solution Generation (with client-side batching to avoid timeouts)
-      const allSolvedQuestions = [];
-      const solveChunkSize = 15; // Process 15 questions per API call
+      let questions = [];
 
-      for (let i = 0; i < extractedQuestions.length; i += solveChunkSize) {
-        const chunk = extractedQuestions.slice(i, i + solveChunkSize);
-        setProgressStep(`Generating solutions: ${i + 1}-${Math.min(i + solveChunkSize, extractedQuestions.length)} of ${extractedQuestions.length}...`);
+      if (extractOnly) {
+        questions = extractedQuestions.map((q: any) => ({
+          ...q,
+          solution: "*Solution pending generation*",
+        }));
+      } else {
+        // Phase 2: Solution Generation (with client-side batching to avoid timeouts)
+        const allSolvedQuestions = [];
+        const solveChunkSize = 10; // Process 10 questions per API call to reduce wait time
+        
+        const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-        const solveRes = await fetch('/api/process-pdf/solve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            questions: chunk
-          })
-        });
+        for (let i = 0; i < extractedQuestions.length; i += solveChunkSize) {
+          if (i > 0) {
+            await sleep(5000); // Wait 5 seconds between batch calls
+          }
+          
+          const chunk = extractedQuestions.slice(i, i + solveChunkSize);
+          setProgressStep(`Generating solutions: ${i + 1}-${Math.min(i + solveChunkSize, extractedQuestions.length)} of ${extractedQuestions.length}...`);
 
-        if (!solveRes.ok) {
-          const text = await solveRes.text();
-          throw new Error(`Solving failed at batch ${i/solveChunkSize + 1} (${solveRes.status}): ${text.substring(0, 100)}`);
+          const solveRes = await fetch('/api/process-pdf/solve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              questions: chunk
+            })
+          });
+
+          if (!solveRes.ok) {
+            const text = await solveRes.text();
+            throw new Error(`Solving failed at batch ${i/solveChunkSize + 1} (${solveRes.status}): ${text.substring(0, 100)}`);
+          }
+
+          const solveData = await solveRes.json();
+          allSolvedQuestions.push(...solveData.questions);
         }
 
-        const solveData = await solveRes.json();
-        allSolvedQuestions.push(...solveData.questions);
+        questions = allSolvedQuestions;
       }
-
-      const questions = allSolvedQuestions;
 
       setProgressStep(`Found ${questions.length} questions. Saving quiz...`);
 
@@ -274,6 +292,73 @@ export default function AdminPage() {
     }
   };
 
+  const handleGenerateSolutions = async (id: string) => {
+    if (!confirm("This will generate missing solutions for this quiz. Proceed?")) return;
+    setGeneratingSolutionsId(id);
+    try {
+      const res = await fetch(`/api/quiz/${id}`);
+      if (!res.ok) throw new Error("Failed to fetch quiz details.");
+      const data = await res.json();
+      const questions = data.questions || [];
+      
+      const questionsToSolve = questions.filter(
+        (q: any) => !q.solution || q.solution === "*Solution pending generation*" || q.solution.includes("Error generating solution")
+      );
+      
+      if (questionsToSolve.length === 0) {
+        alert("All questions already have solutions!");
+        setGeneratingSolutionsId(null);
+        return;
+      }
+      
+      const solveChunkSize = 10;
+      const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+      let solvedMap = new Map();
+      
+      for (let i = 0; i < questionsToSolve.length; i += solveChunkSize) {
+        if (i > 0) await sleep(5000);
+        const chunk = questionsToSolve.slice(i, i + solveChunkSize);
+        const solveRes = await fetch('/api/process-pdf/solve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questions: chunk })
+        });
+        
+        if (!solveRes.ok) {
+          const text = await solveRes.text();
+          throw new Error(`Solving failed (${solveRes.status}): ${text.substring(0, 100)}`);
+        }
+        
+        const solveData = await solveRes.json();
+        solveData.questions.forEach((sq: any) => {
+           solvedMap.set(sq.question, sq);
+        });
+      }
+      
+      const updatedQuestions = questions.map((q: any) => {
+        if (solvedMap.has(q.question)) {
+          return solvedMap.get(q.question);
+        }
+        return q;
+      });
+      
+      const patchRes = await fetch(`/api/quiz/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questions: updatedQuestions }),
+      });
+      
+      if (!patchRes.ok) throw new Error("Failed to save updated solutions.");
+      
+      alert("Solutions generated successfully!");
+    } catch (err: any) {
+      console.error(err);
+      alert(`Failed to generate solutions: ${err.message}`);
+    } finally {
+      setGeneratingSolutionsId(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 flex flex-col items-center py-12 px-4 relative">
       {/* Background Pattern */}
@@ -283,17 +368,17 @@ export default function AdminPage() {
       <div className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-indigo-600/10 blur-[150px] pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-[500px] h-[500px] rounded-full bg-blue-600/10 blur-[150px] pointer-events-none" />
 
-      <div className="w-full max-w-4xl space-y-12 relative z-10">
+      <div className="w-full max-w-4xl space-y-8 sm:space-y-12 relative z-10">
         <motion.div 
           initial={{ opacity: 0, y: 20, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-8 backdrop-blur-xl"
+          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-8 backdrop-blur-xl"
         >
-          <div className="flex items-center justify-between">
-            <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors sm:self-auto self-start">
               <ArrowLeft className="w-4 h-4 mr-1.5" /> Home
             </Link>
-            <div className="flex items-center space-x-3">
+            <div className="flex items-center space-x-3 w-full sm:w-auto overflow-x-auto pb-2 sm:pb-0">
               <Link href="/admin/reports" className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center hover:bg-orange-500/20 transition-all shadow-sm">
                 <AlertCircle className="w-3.5 h-3.5 mr-1.5" />
                 Reports
@@ -326,6 +411,19 @@ export default function AdminPage() {
                 className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
               />
             </div>
+
+            <label className="flex items-center space-x-3 cursor-pointer p-4 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+              <input
+                type="checkbox"
+                checked={extractOnly}
+                onChange={(e) => setExtractOnly(e.target.checked)}
+                className="w-5 h-5 rounded border-white/10 text-indigo-500 focus:ring-indigo-500 bg-white/5 cursor-pointer accent-indigo-500"
+              />
+              <div>
+                <span className="text-sm font-medium text-slate-200 block">Extract Only (Fast Mode)</span>
+                <span className="text-xs text-slate-500">Skips generating solutions. You can generate them later.</span>
+              </div>
+            </label>
 
             <div 
               onDragOver={(e) => e.preventDefault()}
@@ -419,7 +517,7 @@ export default function AdminPage() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
-          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-8 space-y-6 backdrop-blur-xl"
+          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 backdrop-blur-xl"
         >
           <div className="flex items-center justify-between border-b border-white/5 pb-6">
             <h2 className="text-2xl font-bold text-white">Manage Quizzes</h2>
@@ -497,18 +595,30 @@ export default function AdminPage() {
                     ) : editingId !== quiz.id && (
                       <>
                         <button 
+                          onClick={() => handleGenerateSolutions(quiz.id)}
+                          disabled={generatingSolutionsId !== null}
+                          className="p-2 text-slate-400 hover:text-amber-400 hover:bg-amber-400/10 rounded-xl transition-all disabled:opacity-50"
+                          title="Generate Missing Solutions"
+                        >
+                          {generatingSolutionsId === quiz.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
+                          ) : (
+                            <Sparkles className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button 
                           onClick={() => {
                             setEditingId(quiz.id);
                             setNewTitle(quiz.title);
                           }}
-                          className="p-2 text-slate-400 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-xl transition-all"
+                          className="p-2 text-slate-400 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-xl transition-all disabled:opacity-50"
                           title="Rename Quiz"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
                         <button 
                           onClick={() => setIsDeletingId(quiz.id)}
-                          className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-xl transition-all"
+                          className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-xl transition-all disabled:opacity-50"
                           title="Delete Quiz"
                         >
                           <Trash2 className="w-4 h-4" />

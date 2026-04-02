@@ -35,19 +35,27 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const { id } = await params;
     const body = await req.json();
-    const { title } = body;
+    const { title, questions } = body;
     const { db } = initFirebase();
 
     if (!db) {
       return NextResponse.json({ error: 'Firebase is not initialized' }, { status: 500 });
     }
 
-    if (!title) {
-      return NextResponse.json({ error: 'Title is required' }, { status: 400 });
+    if (title === undefined && questions === undefined) {
+      return NextResponse.json({ error: 'Title or questions are required to update' }, { status: 400 });
     }
 
     const docRef = doc(db, 'quizzes', id);
-    await updateDoc(docRef, { title });
+    
+    const updateData: any = {};
+    if (title !== undefined) updateData.title = title;
+    if (questions !== undefined) {
+      // Ensure questions is a plain array of plain objects to avoid Firebase custom Object errors
+      updateData.questions = JSON.parse(JSON.stringify(questions));
+    }
+    
+    await updateDoc(docRef, updateData);
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

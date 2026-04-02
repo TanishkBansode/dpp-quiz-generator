@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 
 export const runtime = 'edge';
 import { motion, AnimatePresence } from 'motion/react';
-import { CheckCircle2, XCircle, ArrowRight, BookOpen, Loader2, Share2, Sparkles, AlertCircle, ArrowLeft, Flag } from 'lucide-react';
+import { CheckCircle2, XCircle, ArrowRight, BookOpen, Loader2, Share2, Sparkles, AlertCircle, ArrowLeft, Flag, LayoutGrid, X } from 'lucide-react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
@@ -40,6 +40,7 @@ export default function QuizPage() {
   const [flagged, setFlagged] = useState<Record<number, boolean>>({});
   const [reportReason, setReportReason] = useState<string>('');
   const [isReporting, setIsReporting] = useState<boolean>(false);
+  const [showGrid, setShowGrid] = useState(false);
 
   useEffect(() => {
     const fetchQuiz = async () => {
@@ -184,6 +185,16 @@ export default function QuizPage() {
     }
   };
 
+  const handleJumpToQuestion = (index: number) => {
+    setCurrentQuestionIndex(index);
+    setIsReporting(false);
+    setReportReason('');
+    setShowGrid(false);
+    if (showResults) {
+      // If we are in review mode, we might want to keep that state
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 py-12 px-4 sm:px-6 lg:px-8 relative overflow-x-hidden">
       {/* Background Pattern */}
@@ -209,7 +220,14 @@ export default function QuizPage() {
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">{quizTitle}</h1>
             </div>
           </div>
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-3">
+            <button 
+              onClick={() => setShowGrid(true)}
+              className="flex items-center space-x-2 text-sm font-medium text-slate-300 hover:text-white transition-colors bg-white/5 hover:bg-white/10 border border-white/5 px-4 py-2 rounded-full backdrop-blur-sm"
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span className="hidden sm:inline">Questions</span>
+            </button>
             <button 
               onClick={handleCopyLink}
               className="flex items-center space-x-2 text-sm font-medium text-slate-300 hover:text-white transition-colors bg-white/5 hover:bg-white/10 border border-white/5 px-4 py-2 rounded-full backdrop-blur-sm"
@@ -222,6 +240,79 @@ export default function QuizPage() {
             </div>
           </div>
         </div>
+
+        {/* Question Grid Modal */}
+        <AnimatePresence>
+          {showGrid && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setShowGrid(false)}
+                className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
+              />
+              <motion.div 
+                initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.9, y: 20 }}
+                className="relative w-full max-w-2xl bg-slate-900 border border-white/10 rounded-3xl shadow-2xl overflow-hidden"
+              >
+                <div className="flex items-center justify-between p-6 border-b border-white/5 bg-white/5">
+                  <div className="flex items-center space-x-3">
+                    <LayoutGrid className="w-5 h-5 text-indigo-400" />
+                    <h3 className="text-lg font-bold text-white">Question Navigation</h3>
+                  </div>
+                  <button 
+                    onClick={() => setShowGrid(false)}
+                    className="p-2 hover:bg-white/5 rounded-xl transition-colors"
+                  >
+                    <X className="w-5 h-5 text-slate-400" />
+                  </button>
+                </div>
+                
+                <div className="p-8 max-h-[60vh] overflow-y-auto">
+                  <div className="grid grid-cols-5 sm:grid-cols-8 gap-3">
+                    {questions.map((_, idx) => {
+                      const isCurrent = idx === currentQuestionIndex;
+                      const isAnswered = selectedOptions[idx] !== undefined;
+                      
+                      return (
+                        <button
+                          key={idx}
+                          onClick={() => handleJumpToQuestion(idx)}
+                          className={`
+                            aspect-square flex items-center justify-center rounded-xl text-sm font-bold transition-all
+                            ${isCurrent ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/20 scale-110 ring-2 ring-indigo-400' : 
+                              isAnswered ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30' : 
+                              'bg-white/5 text-slate-400 border border-white/10 hover:border-white/20 hover:bg-white/10'}
+                          `}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                
+                <div className="p-6 bg-white/5 border-t border-white/5 flex flex-wrap gap-4 justify-center text-xs font-medium uppercase tracking-widest text-slate-500">
+                  <div className="flex items-center space-x-2">
+                    <div className="w-3 h-3 rounded-full bg-indigo-500" />
+                    <span>Current</span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-3 h-3 rounded-full bg-indigo-500/40 border border-indigo-500/30" />
+                    <span>Answered</span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-3 h-3 rounded-full bg-white/5 border border-white/10" />
+                    <span>Not Visited</span>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
 
         {/* Progress Bar */}
         <div className="w-full h-1.5 bg-white/5 rounded-full mb-12 overflow-hidden">
@@ -320,8 +411,8 @@ export default function QuizPage() {
               transition={{ duration: 0.2 }}
               className="bg-white/[0.02] rounded-3xl shadow-2xl border border-white/5 overflow-hidden backdrop-blur-xl"
             >
-              <div className="p-8 sm:p-10">
-                <div className="text-xl sm:text-2xl font-medium text-white mb-10 leading-relaxed tracking-normal">
+              <div className="p-5 sm:p-10">
+                <div className="text-xl sm:text-2xl font-medium text-white mb-8 sm:mb-10 leading-relaxed tracking-normal overflow-x-auto overflow-y-hidden max-w-full pb-2">
                   <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                     {currentQuestion.question}
                   </ReactMarkdown>
@@ -367,7 +458,7 @@ export default function QuizPage() {
                           }`}>
                             {key}
                           </span>
-                          <div className="font-medium text-lg leading-relaxed tracking-normal">
+                          <div className="font-medium text-base sm:text-lg leading-relaxed tracking-normal overflow-x-auto overflow-y-hidden max-w-full">
                             <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                               {value}
                             </ReactMarkdown>
@@ -385,7 +476,7 @@ export default function QuizPage() {
                 <motion.div 
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
-                  className="border-t border-white/5 bg-indigo-500/[0.03] backdrop-blur-3xl p-8 sm:p-10"
+                  className="border-t border-white/5 bg-indigo-500/[0.03] backdrop-blur-3xl p-6 sm:p-10"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 mb-8">
                     <div className="flex items-center space-x-4">
@@ -481,7 +572,7 @@ export default function QuizPage() {
                         <Sparkles className="w-4 h-4 mr-2" />
                         Step-by-Step Logic
                       </div>
-                      <div className="text-lg leading-relaxed space-y-4">
+                      <div className="text-base sm:text-lg leading-relaxed space-y-4 overflow-x-auto overflow-y-hidden max-w-full pb-2">
                         <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                           {currentQuestion.solution}
                         </ReactMarkdown>
@@ -507,7 +598,6 @@ export default function QuizPage() {
             
             <button
               onClick={handleNext}
-              disabled={!showResults && !isAnswered}
               className="w-full sm:w-auto flex items-center justify-center px-8 py-4 rounded-xl font-medium text-white bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all shadow-lg shadow-indigo-500/20"
             >
               {showResults && currentQuestionIndex === questions.length - 1 ? (
