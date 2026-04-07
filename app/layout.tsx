@@ -5,8 +5,8 @@ import './globals.css';
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'DPP Quiz Generator',
-  description: 'AI-powered Daily Practice Problems Quiz Generator',
+  title: 'DPP Papers',
+  description: 'Daily Practice Problems — pick a paper and start solving.',
 };
 
 export default function RootLayout({children}: {children: React.ReactNode}) {

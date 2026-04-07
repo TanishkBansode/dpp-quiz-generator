@@ -22,6 +22,7 @@ interface Question {
   correctOption: string;
   solution: string;
   pendingReportsCount?: number;
+  adminMessage?: string;
 }
 
 export default function QuizPage() {
@@ -42,6 +43,10 @@ export default function QuizPage() {
   const [reportReason, setReportReason] = useState<string>('');
   const [isReporting, setIsReporting] = useState<boolean>(false);
   const [showGrid, setShowGrid] = useState(false);
+
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isEditingAdminMessage, setIsEditingAdminMessage] = useState(false);
+  const [adminMessageInput, setAdminMessageInput] = useState('');
 
   useEffect(() => {
     const fetchQuiz = async () => {
@@ -67,6 +72,33 @@ export default function QuizPage() {
 
     fetchQuiz();
   }, [id]);
+
+  useEffect(() => {
+    const session = localStorage.getItem('admin_session');
+    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
+    if (session === adminPassword) {
+      setIsAdmin(true);
+    }
+  }, []);
+
+  const handleSaveAdminMessage = async () => {
+    const updatedQuestions = [...questions];
+    updatedQuestions[currentQuestionIndex].adminMessage = adminMessageInput;
+    
+    try {
+      const res = await fetch(`/api/quiz/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questions: updatedQuestions })
+      });
+      if (res.ok) {
+        setQuestions(updatedQuestions);
+        setIsEditingAdminMessage(false);
+      }
+    } catch(err) {
+      console.error(err);
+    }
+  };
 
   if (loading) {
     return (
@@ -113,6 +145,7 @@ export default function QuizPage() {
     if (currentQuestionIndex < questions.length - 1) {
       setCurrentQuestionIndex(prev => prev + 1);
       setIsReporting(false);
+      setIsEditingAdminMessage(false);
       setReportReason('');
     } else {
       if (showResults) {
@@ -128,6 +161,7 @@ export default function QuizPage() {
     if (currentQuestionIndex > 0) {
       setCurrentQuestionIndex(prev => prev - 1);
       setIsReporting(false);
+      setIsEditingAdminMessage(false);
       setReportReason('');
     }
   };
@@ -189,6 +223,7 @@ export default function QuizPage() {
   const handleJumpToQuestion = (index: number) => {
     setCurrentQuestionIndex(index);
     setIsReporting(false);
+    setIsEditingAdminMessage(false);
     setReportReason('');
     setShowGrid(false);
     if (showResults) {
@@ -421,6 +456,42 @@ export default function QuizPage() {
                     </p>
                   </div>
                 ) : null}
+
+                {currentQuestion.adminMessage && !isEditingAdminMessage && (
+                  <div className="mb-6 bg-cyan-500/10 border border-cyan-500/20 px-5 py-4 rounded-2xl flex items-start space-x-3 text-cyan-400 shadow-sm shadow-cyan-500/5">
+                    <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                    <div className="flex-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest mb-1 text-cyan-500 opacity-80">Admin Message</p>
+                      <p className="text-sm font-medium leading-relaxed">
+                         {currentQuestion.adminMessage}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {isAdmin && (
+                  <div className="mb-6">
+                    {isEditingAdminMessage ? (
+                      <div className="bg-slate-900 border border-white/10 p-4 rounded-2xl">
+                        <textarea 
+                           className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-sm text-white mb-3 focus:ring-1 focus:ring-cyan-500 outline-none resize-none"
+                           value={adminMessageInput}
+                           onChange={(e) => setAdminMessageInput(e.target.value)}
+                           placeholder="Enter admin message for this question..."
+                        />
+                        <div className="flex space-x-2">
+                           <button onClick={handleSaveAdminMessage} className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-colors">Save</button>
+                           <button onClick={() => setIsEditingAdminMessage(false)} className="px-4 py-2 bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 rounded-xl text-xs font-bold transition-colors">Cancel</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button onClick={() => { setAdminMessageInput(currentQuestion.adminMessage || ''); setIsEditingAdminMessage(true); }} className="text-xs font-bold bg-cyan-500/10 text-cyan-400 px-3 py-1.5 rounded-lg border border-cyan-500/20 hover:bg-cyan-500/20 transition-colors">
+                         {currentQuestion.adminMessage ? 'Edit Admin Message' : '+ Add Admin Message'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="text-xl sm:text-2xl font-medium text-white mb-8 sm:mb-10 leading-relaxed tracking-normal overflow-x-auto overflow-y-hidden max-w-full pb-2">
                   <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                     {currentQuestion.question}
