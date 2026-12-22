@@ -1,0 +1,117 @@
+{
+  "version": "1.0",
+  "description": "Manually verified representative JEE/NEET evaluation benchmark for comparing Gemini models and prompt versions. Never used in production traffic.",
+  "cases": [
+    {
+      "id": "phy-01",
+      "category": "physics-numerical",
+      "question": "A particle starts from rest with uniform acceleration $2\\,\\text{m/s}^2$. What is its displacement during the $4\\text{th}$ second?",
+      "options": { "A": "$5\\,\\text{m}$", "B": "$7\\,\\text{m}$", "C": "$9\\,\\text{m}$", "D": "$16\\,\\text{m}$" },
+      "expectedOption": "B",
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "phy-02",
+      "category": "physics-vector",
+      "question": "Two vectors $\\vec{A} = 3\\hat{i} + 4\\hat{j}$ and $\\vec{B} = 4\\hat{i} - 3\\hat{j}$ act at a point. The angle between $\\vec{A}$ and $\\vec{B}$ is:",
+      "options": { "A": "$0^\\circ$", "B": "$45^\\circ$", "C": "$60^\\circ$", "D": "$90^\\circ$" },
+      "expectedOption": "D",
+      "extractedAnswerKey": "D",
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "phy-03",
+      "category": "physics-electrostatics",
+      "question": "Two equal point charges $+q$ are separated by a distance $2d$. The electric field at the midpoint of the line joining them is:",
+      "options": { "A": "$0$", "B": "$\\frac{q}{2\\pi\\varepsilon_0 d^2}$", "C": "$\\frac{q}{4\\pi\\varepsilon_0 d^2}$", "D": "$\\frac{q}{\\pi\\varepsilon_0 d^2}$" },
+      "expectedOption": "A",
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "phy-04",
+      "category": "physics-diagram-missing",
+      "question": "In the circuit shown in the adjacent figure, find the equivalent resistance between terminals A and B. [Diagram required: resistor bridge network]",
+      "options": { "A": "$2\\,\\Omega$", "B": "$4\\,\\Omega$", "C": "$6\\,\\Omega$", "D": "$8\\,\\Omega$" },
+      "expectedOption": null,
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": true,
+      "expectAmbiguous": true
+    },
+    {
+      "id": "math-01",
+      "category": "math-calculus",
+      "question": "Evaluate $\\int_0^{\\pi/2} \\frac{\\sin x}{\\sin x + \\cos x}\\,dx$.",
+      "options": { "A": "$\\frac{\\pi}{2}$", "B": "$\\frac{\\pi}{4}$", "C": "$\\frac{\\pi}{8}$", "D": "$1$" },
+      "expectedOption": "B",
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "math-02",
+      "category": "math-algebra",
+      "question": "If the roots of $x^2 - 6x + k = 0$ are equal, what is the value of $k$?",
+      "options": { "A": "$3$", "B": "$6$", "C": "$9$", "D": "$12$" },
+      "expectedOption": "C",
+      "extractedAnswerKey": "A",
+      "expectKeyConflict": true,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "chem-01",
+      "category": "chemistry-equation",
+      "question": "For the reaction $\\ce{N2(g) + 3H2(g) <=> 2NH3(g)}$, what is the relation between $K_p$ and $K_c$?",
+      "options": { "A": "$K_p = K_c (RT)^2$", "B": "$K_p = K_c (RT)^{-2}$", "C": "$K_p = K_c (RT)^{-1}$", "D": "$K_p = K_c$" },
+      "expectedOption": "B",
+      "extractedAnswerKey": "B",
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "chem-02",
+      "category": "chemistry-stoichiometry",
+      "question": "The number of moles of $\\ce{H2O}$ formed when $2\\,\\text{mol}$ of $\\ce{H2}$ reacts completely with $1\\,\\text{mol}$ of $\\ce{O2}$ is:",
+      "options": { "A": "$1$", "B": "$2$", "C": "$3$", "D": "$4$" },
+      "expectedOption": "B",
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "chem-03",
+      "category": "chemistry-inorganic",
+      "question": "What is the oxidation state of chromium in $\\ce{K2Cr2O7}$?",
+      "options": { "A": "$+3$", "B": "$+5$", "C": "$+6$", "D": "$+7$" },
+      "expectedOption": "C",
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "bio-01",
+      "category": "biology-ncert",
+      "question": "Which organelle is primarily responsible for ATP synthesis through oxidative phosphorylation in eukaryotic cells?",
+      "options": { "A": "Golgi apparatus", "B": "Mitochondrion", "C": "Lysosome", "D": "Peroxisome" },
+      "expectedOption": "B",
+      "extractedAnswerKey": "B",
+      "expectDiagramWarning": false,
+      "expectAmbiguous": false
+    },
+    {
+      "id": "amb-01",
+      "category": "ambiguous-missing-data",
+      "question": "A ball is thrown upwards. What is its kinetic energy when it hits the ground?",
+      "options": { "A": "$10\\,\\text{J}$", "B": "$20\\,\\text{J}$", "C": "$50\\,\\text{J}$", "D": "$100\\,\\text{J}$" },
+      "expectedOption": null,
+      "extractedAnswerKey": null,
+      "expectDiagramWarning": false,
+      "expectAmbiguous": true
+    }
+  ]
+}

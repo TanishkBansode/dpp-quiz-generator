@@ -1,50 +1,59 @@
 import { NextResponse } from 'next/server';
-import { initFirebase } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore/lite';
-
-export const runtime = 'edge';
+import { requireAdmin } from '@/lib/auth';
+import { getFirestoreConfig, runQuery } from '@/lib/firestore-rest';
+import { mapReportRecord } from '@/lib/quiz-repository';
+import { ReportStatusSchema } from '@/lib/schemas';
+import { jsonError } from '@/lib/security';
 
 export async function GET(req: Request) {
+  const authErr = await requireAdmin(req);
+  if (authErr) return authErr;
+
   try {
-    // Basic password check via headers for the API
-    const authHeader = req.headers.get('Authorization');
-    const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
-    
-    if (authHeader !== `Bearer ${adminPassword}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const fsConfig = getFirestoreConfig();
+    if (!fsConfig.configured) {
+      return jsonError(fsConfig.reason, 503, 'DB_NOT_CONFIGURED');
     }
 
-    const { db } = initFirebase();
+    const url = new URL(req.url);
+    const statusParam = url.searchParams.get('status') || 'pending';
+    const limitRaw = Number(url.searchParams.get('limit') || '50');
+    const limit = Number.isFinite(limitRaw) ? Math.min(100, Math.max(1, Math.floor(limitRaw))) : 50;
 
-    if (!db) {
-      return NextResponse.json({ error: 'Firebase not initialized' }, { status: 500 });
-    }
-
-    const reportsRef = collection(db, 'reports');
-    const q = query(reportsRef, orderBy('createdAt', 'desc'), limit(50));
-    const snapshot = await getDocs(q);
-    
-    const reports = snapshot.docs.map(doc => {
-      const data = doc.data();
-      let createdAtStr = data.createdAt;
-      
-      if (data.createdAt && typeof data.createdAt.toDate === 'function') {
-        createdAtStr = data.createdAt.toDate().toISOString();
-      } else if (!data.createdAt) {
-        createdAtStr = new Date().toISOString();
+    const filters = [];
+    if (statusParam !== 'all') {
+      const parsedStatus = ReportStatusSchema.safeParse(statusParam);
+      if (!parsedStatus.success) {
+        return jsonError('Invalid status filter.', 400, 'INVALID_INPUT');
       }
+      filters.push({ field: 'status', op: 'EQUAL' as const, value: parsedStatus.data });
+    }
 
-      return {
-        id: doc.id,
-        ...data,
-        createdAt: createdAtStr
-      };
+    const docs = await runQuery(fsConfig.config, '', {
+      collectionId: 'reports',
+      filters: filters.length > 0 ? filters : undefined,
+      orderBy: { field: 'createdAt', direction: 'DESCENDING' },
+      limit,
     });
 
-    return NextResponse.json({ reports });
+    const reports = docs.map(mapReportRecord);
 
-  } catch (error: any) {
+    // Fetch lightweight pending count for admin badges
+    const pendingDocs = await runQuery(fsConfig.config, '', {
+      collectionId: 'reports',
+      filters: [{ field: 'status', op: 'EQUAL', value: 'pending' }],
+      selectFields: ['status'],
+      limit: 200,
+    });
+
+    const res = NextResponse.json({
+      reports,
+      pendingCount: pendingDocs.length,
+    });
+    res.headers.set('Cache-Control', 'no-store');
+    return res;
+  } catch (error) {
     console.error('Error fetching reports:', error);
-    return NextResponse.json({ error: error.message || 'Failed to fetch reports' }, { status: 500 });
+    return jsonError('Failed to fetch reports.', 500, 'DB_ERROR');
   }
 }
