@@ -1,111 +1,127 @@
 import { NextResponse } from 'next/server';
-import { initFirebase } from '@/lib/firebase';
-import { doc, getDoc, updateDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore/lite';
-
-export const runtime = 'edge';
+import { getAdminSession, requireAdmin } from '@/lib/auth';
+import { getFirestoreConfig, patchDocument } from '@/lib/firestore-rest';
+import {
+  deletePaperCascade,
+  getPaperWithQuestions,
+  replacePaperQuestions,
+} from '@/lib/quiz-repository';
+import { PatchQuizMetaSchema } from '@/lib/schemas';
+import { assertSameOrigin, isValidId, jsonError, readJsonWithLimit } from '@/lib/security';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const { db } = initFirebase();
-
-    if (!db) {
-       return NextResponse.json({ error: 'Firebase is not initialized. Please configure your Firebase environment variables.' }, { status: 500 });
+    if (!isValidId(id)) {
+      return jsonError('Invalid paper ID.', 400, 'INVALID_ID');
     }
 
-    const docRef = doc(db, 'quizzes', id);
-    const docSnap = await getDoc(docRef);
-    
-    if (docSnap.exists()) {
-      const data = docSnap.data();
-      if (data.createdAt?.toDate) {
-        data.createdAt = data.createdAt.toDate().toISOString();
-      }
-
-      // Fetch pending reports for this quiz
-      try {
-        const reportsRef = collection(db, 'reports');
-        const q = query(reportsRef, where('quizId', '==', id), where('status', '==', 'pending'));
-        const reportsSnap = await getDocs(q);
-        
-        // Count reports per questionIndex
-        const reportCounts: Record<number, number> = {};
-        reportsSnap.forEach((reportDoc) => {
-          const reportData = reportDoc.data();
-          if (reportData.questionIndex !== undefined) {
-             reportCounts[reportData.questionIndex] = (reportCounts[reportData.questionIndex] || 0) + 1;
-          }
-        });
-
-        // Add pendingReportsCount to questions
-        if (data.questions && Array.isArray(data.questions)) {
-          data.questions = data.questions.map((q: any, idx: number) => ({
-             ...q,
-             pendingReportsCount: reportCounts[idx] || 0
-          }));
-        }
-      } catch (err) {
-        console.error("Error fetching reports count:", err);
-      }
-
-      return NextResponse.json(data);
+    const fsConfig = getFirestoreConfig();
+    if (!fsConfig.configured) {
+      return jsonError(fsConfig.reason, 503, 'DB_NOT_CONFIGURED');
     }
 
-    return NextResponse.json({ error: 'Quiz not found' }, { status: 404 });
-  } catch (error: any) {
-    console.error('Error fetching quiz:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    const session = await getAdminSession(req);
+    const paper = await getPaperWithQuestions(fsConfig.config, id, {
+      includeDrafts: Boolean(session),
+    });
+
+    if (!paper) {
+      return jsonError('Paper not found.', 404, 'NOT_FOUND');
+    }
+
+    const res = NextResponse.json(paper);
+    if (!session && paper.status === 'published') {
+      res.headers.set('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
+    } else {
+      res.headers.set('Cache-Control', 'no-store');
+    }
+    return res;
+  } catch (error) {
+    console.error('Error fetching paper:', error);
+    return jsonError('Failed to load paper.', 500, 'DB_ERROR');
   }
 }
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const csrfErr = assertSameOrigin(req);
+  if (csrfErr) return csrfErr;
+
+  const authErr = await requireAdmin(req);
+  if (authErr) return authErr;
+
   try {
     const { id } = await params;
-    const body = await req.json();
-    const { title, questions } = body;
-    const { db } = initFirebase();
-
-    if (!db) {
-      return NextResponse.json({ error: 'Firebase is not initialized' }, { status: 500 });
+    if (!isValidId(id)) {
+      return jsonError('Invalid paper ID.', 400, 'INVALID_ID');
     }
 
-    if (title === undefined && questions === undefined) {
-      return NextResponse.json({ error: 'Title or questions are required to update' }, { status: 400 });
+    const fsConfig = getFirestoreConfig();
+    if (!fsConfig.configured) {
+      return jsonError(fsConfig.reason, 503, 'DB_NOT_CONFIGURED');
     }
 
-    const docRef = doc(db, 'quizzes', id);
-    
-    const updateData: any = {};
-    if (title !== undefined) updateData.title = title;
+    const bodyRes = await readJsonWithLimit(req, 2 * 1024 * 1024);
+    if (!bodyRes.ok) return bodyRes.response;
+
+    const parsed = PatchQuizMetaSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return jsonError(parsed.error.issues[0]?.message || 'Invalid update payload.', 400, 'INVALID_INPUT');
+    }
+
+    const { questions, ...metaFields } = parsed.data;
+    const now = new Date();
+    const updatePayload: Record<string, unknown> = { updatedAt: now };
+
+    if (metaFields.title !== undefined) updatePayload.title = metaFields.title;
+    if (metaFields.status !== undefined) updatePayload.status = metaFields.status;
+    if (metaFields.subject !== undefined) updatePayload.subject = metaFields.subject;
+    if (metaFields.chapter !== undefined) updatePayload.chapter = metaFields.chapter;
+    if (metaFields.difficulty !== undefined) updatePayload.difficulty = metaFields.difficulty;
+    if (metaFields.tags !== undefined) updatePayload.tags = metaFields.tags;
+    if (metaFields.defaultDurationMin !== undefined) {
+      updatePayload.defaultDurationMin = metaFields.defaultDurationMin;
+    }
+    if (metaFields.markingScheme !== undefined) {
+      updatePayload.markingScheme = metaFields.markingScheme;
+    }
+
+    let counters: { questionCount: number; solvedCount: number; keyConflictCount: number } | undefined;
     if (questions !== undefined) {
-      // Ensure questions is a plain array of plain objects to avoid Firebase custom Object errors
-      updateData.questions = JSON.parse(JSON.stringify(questions));
+      counters = await replacePaperQuestions(fsConfig.config, id, questions);
     }
-    
-    await updateDoc(docRef, updateData);
 
-    return NextResponse.json({ success: true });
-  } catch (error: any) {
-    console.error('Error updating quiz:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    await patchDocument(fsConfig.config, `quizzes/${id}`, updatePayload);
+
+    return NextResponse.json({ success: true, counters });
+  } catch (error) {
+    console.error('Error updating paper:', error);
+    return jsonError('Failed to update paper.', 500, 'DB_ERROR');
   }
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const csrfErr = assertSameOrigin(req, { requireJson: false });
+  if (csrfErr) return csrfErr;
+
+  const authErr = await requireAdmin(req);
+  if (authErr) return authErr;
+
   try {
     const { id } = await params;
-    const { db } = initFirebase();
-
-    if (!db) {
-      return NextResponse.json({ error: 'Firebase is not initialized' }, { status: 500 });
+    if (!isValidId(id)) {
+      return jsonError('Invalid paper ID.', 400, 'INVALID_ID');
     }
 
-    const docRef = doc(db, 'quizzes', id);
-    await deleteDoc(docRef);
+    const fsConfig = getFirestoreConfig();
+    if (!fsConfig.configured) {
+      return jsonError(fsConfig.reason, 503, 'DB_NOT_CONFIGURED');
+    }
 
-    return NextResponse.json({ success: true });
-  } catch (error: any) {
-    console.error('Error deleting quiz:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    const deleted = await deletePaperCascade(fsConfig.config, id);
+    return NextResponse.json({ success: true, ...deleted });
+  } catch (error) {
+    console.error('Error deleting paper:', error);
+    return jsonError('Failed to delete paper.', 500, 'DB_ERROR');
   }
 }

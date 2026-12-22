@@ -3,8 +3,12 @@ compatibility_date = "2024-11-18"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
+# NOTE: Never commit secrets (ADMIN_PASSWORD, SESSION_SECRET, GEMINI_API_KEY,
+# FIREBASE_PRIVATE_KEY) to this file. Configure them in your hosting dashboard
+# (Cloudflare Pages -> Settings -> Variables and Secrets, or `wrangler secret put`)
+# and in local `.env.local` for development.
+#
+# Non-secret public vars only may live in [vars].
 [vars]
-# For local development only. 
-# For production, add these in the Cloudflare Dashboard -> Settings -> Variables!
-NEXT_PUBLIC_ADMIN_PASSWORD = "admin123"
-ADMIN_PASSWORD = "admin123"
+READ_MODE = "dual"
+SESSION_VERSION = "1"

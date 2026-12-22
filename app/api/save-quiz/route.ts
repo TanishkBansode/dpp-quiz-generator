@@ -1,37 +1,40 @@
 import { NextResponse } from 'next/server';
-import { initFirebase } from '@/lib/firebase';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore/lite';
-
-export const runtime = 'edge';
+import { requireAdmin } from '@/lib/auth';
+import { getFirestoreConfig } from '@/lib/firestore-rest';
+import { createPaperV2 } from '@/lib/quiz-repository';
+import { SaveQuizSchema } from '@/lib/schemas';
+import { assertSameOrigin, jsonError, readJsonWithLimit } from '@/lib/security';
 
 export async function POST(req: Request) {
+  const csrfErr = assertSameOrigin(req);
+  if (csrfErr) return csrfErr;
+
+  const authErr = await requireAdmin(req);
+  if (authErr) return authErr;
+
   try {
-    const { title, questions } = await req.json();
-
-    if (!questions || !Array.isArray(questions)) {
-      return NextResponse.json({ error: 'Invalid questions data' }, { status: 400 });
+    const fsConfig = getFirestoreConfig();
+    if (!fsConfig.configured) {
+      return jsonError(fsConfig.reason, 503, 'DB_NOT_CONFIGURED');
     }
 
-    const { db } = initFirebase();
+    const bodyRes = await readJsonWithLimit(req, 4 * 1024 * 1024);
+    if (!bodyRes.ok) return bodyRes.response;
 
-    if (!db) {
-       return NextResponse.json({ error: 'Firebase is not initialized. Please configure your Firebase environment variables.' }, { status: 500 });
+    const parsed = SaveQuizSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return jsonError(parsed.error.issues[0]?.message || 'Invalid paper payload.', 400, 'INVALID_INPUT');
     }
 
-    // Ensure questions is a plain array of plain objects
-    // This fixes "Unsupported field value: a custom Object object" errors in some environments
-    const sanitizedQuestions = JSON.parse(JSON.stringify(questions));
-
-    const docRef = await addDoc(collection(db, 'quizzes'), {
-      title: title || 'Untitled Quiz',
-      questions: sanitizedQuestions,
-      createdAt: serverTimestamp(),
+    const { quizId, meta } = await createPaperV2(fsConfig.config, {
+      ...parsed.data,
+      // Default newly saved papers to draft so admins review before publishing
+      status: parsed.data.status ?? 'draft',
     });
 
-    return NextResponse.json({ success: true, quizId: docRef.id });
-
-  } catch (error: any) {
-    console.error('Error saving quiz:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ success: true, quizId, meta }, { status: 201 });
+  } catch (error) {
+    console.error('Error saving paper:', error);
+    return jsonError('Failed to save paper.', 500, 'DB_ERROR');
   }
 }

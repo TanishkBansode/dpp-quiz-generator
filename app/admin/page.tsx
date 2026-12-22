@@ -1,143 +1,593 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Upload, FileText, Loader2, AlertCircle, ArrowLeft, CheckCircle2, Sparkles, Trash2, Pencil, X, Check } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FileText,
+  Globe,
+  Loader2,
+  Lock,
+  LogOut,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  Difficulty,
+  OptionKey,
+  PaperMeta,
+  QuestionOptions,
+  Subject,
+} from '@/types/quiz';
+import { MathMarkdown } from '@/components/math-markdown';
 
-interface QuizMeta {
+interface DraftQuestion {
   id: string;
-  title: string;
-  createdAt: string;
-  questionCount: number;
+  order: number;
+  question: string;
+  options: QuestionOptions;
+  correctOption: OptionKey | null;
+  extractedAnswerKey: OptionKey | null;
+  keyConflict: boolean;
+  solution: string;
+  solutionStatus: 'pending' | 'generated' | 'edited' | 'error';
+  hasDiagramWarning: boolean;
+  generationMeta?: {
+    model: string;
+    promptVersion: string;
+    generatedAt: string;
+    inputKeyProvided: boolean;
+  };
 }
 
 export default function AdminPage() {
+  const [authChecked, setAuthChecked] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
-  const [passwordInput, setPasswordInput] = useState('');
-  const [authError, setAuthError] = useState(false);
+  const [authConfigured, setAuthConfigured] = useState(true);
+  const [authConfigMsg, setAuthConfigMsg] = useState<string | null>(null);
 
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Upload & Ingestion state
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [progressStep, setProgressStep] = useState<string>('');
-  const [error, setError] = useState<string | null>(null);
-  
+  const [subject, setSubject] = useState<Subject>('physics');
+  const [chapter, setChapter] = useState('');
+  const [difficulty, setDifficulty] = useState<Difficulty>('medium');
+  const [durationMin, setDurationMin] = useState<string>('');
   const [extractOnly, setExtractOnly] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
+  const [progressStep, setProgressStep] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  // Preview-before-publish draft state
+  const [stagedQuestions, setStagedQuestions] = useState<DraftQuestion[] | null>(null);
+  const [stagedFileName, setStagedFileName] = useState<string>('');
+  const [stagedPageCount, setStagedPageCount] = useState<number>(0);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<{ id: string; title: string; status: string } | null>(
+    null,
+  );
+
+  // Manage Papers state
+  const [papers, setPapers] = useState<PaperMeta[]>([]);
+  const [loadingPapers, setLoadingPapers] = useState(false);
+  const [papersError, setPapersError] = useState<string | null>(null);
+  const [pendingReportsCount, setPendingReportsCount] = useState<number | null>(null);
   const [generatingSolutionsId, setGeneratingSolutionsId] = useState<string | null>(null);
-  
-  const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
-  const [loadingQuizzes, setLoadingQuizzes] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
-  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
 
-  const router = useRouter();
-
-  const fetchQuizzes = async () => {
-    setLoadingQuizzes(true);
+  const checkSession = useCallback(async () => {
     try {
-      const res = await fetch('/api/quizzes');
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Failed to fetch: ${res.status} ${text.substring(0, 50)}`);
-      }
-      const data = await res.json();
-      setQuizzes(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      console.error('Failed to fetch quizzes:', err);
+      const res = await fetch('/api/admin/session', { credentials: 'same-origin' });
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        configured?: boolean;
+        reason?: string;
+      };
+      setAuthConfigured(data.configured !== false);
+      setAuthConfigMsg(data.reason ?? null);
+      setIsAuthorized(Boolean(data.authenticated));
+    } catch {
+      setIsAuthorized(false);
     } finally {
-      setLoadingQuizzes(false);
-    }
-  };
-
-  useEffect(() => {
-    if (isAuthorized) {
-      fetchQuizzes();
-    }
-  }, [isAuthorized]);
-
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
-    
-    if (passwordInput === adminPassword) {
-      setIsAuthorized(true);
-      setAuthError(false);
-      localStorage.setItem('admin_session', adminPassword);
-    } else {
-      setAuthError(true);
-    }
-  };
-
-  useEffect(() => {
-    const session = localStorage.getItem('admin_session');
-    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
-    if (session === adminPassword) {
-      setIsAuthorized(true);
+      setAuthChecked(true);
     }
   }, []);
 
-  const handleRename = async (id: string) => {
-    if (!newTitle.trim()) return;
+  useEffect(() => {
+    checkSession();
+  }, [checkSession]);
+
+  const fetchPapers = useCallback(async () => {
+    setLoadingPapers(true);
+    setPapersError(null);
     try {
-      const res = await fetch(`/api/quiz/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: newTitle }),
+      const res = await fetch('/api/quizzes?includeDrafts=1', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        setIsAuthorized(false);
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `Failed to load papers (HTTP ${res.status}).`);
+      }
+      const data = (await res.json()) as PaperMeta[];
+      setPapers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setPapersError(err instanceof Error ? err.message : 'Unable to load papers.');
+    } finally {
+      setLoadingPapers(false);
+    }
+  }, []);
+
+  const fetchReportsBadge = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/reports?status=pending&limit=1', {
+        credentials: 'same-origin',
       });
       if (res.ok) {
-        setQuizzes(quizzes.map(q => q.id === id ? { ...q, title: newTitle } : q));
+        const data = (await res.json()) as { pendingCount?: number };
+        if (typeof data.pendingCount === 'number') setPendingReportsCount(data.pendingCount);
+      }
+    } catch {
+      // non-fatal badge fetch
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthorized) {
+      fetchPapers();
+      fetchReportsBadge();
+    }
+  }, [isAuthorized, fetchPapers, fetchReportsBadge]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordInput) {
+      setAuthError('Please enter your admin password.');
+      return;
+    }
+    setLoginBusy(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordInput }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setAuthError(data.error || 'Sign-in failed.');
+        return;
+      }
+      setPasswordInput('');
+      setIsAuthorized(true);
+    } catch {
+      setAuthError('Network error while signing in.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' });
+    setIsAuthorized(false);
+    setPapers([]);
+    setStagedQuestions(null);
+    setPendingReportsCount(null);
+  };
+
+  const handleExtractAndStage = async () => {
+    if (!file) return;
+    setIngesting(true);
+    setUploadError(null);
+    setSavedNotice(null);
+    setStagedQuestions(null);
+
+    try {
+      setProgressStep('Splitting PDF into safe page chunks…');
+      const { splitPdfIntoChunks } = await import('@/lib/pdf-chunks');
+      const chunks = await splitPdfIntoChunks(file, {
+        pagesPerChunk: 3,
+        maxChunkBytes: 4 * 1024 * 1024,
+      });
+
+      const extracted: DraftQuestion[] = [];
+      for (const chunk of chunks) {
+        setProgressStep(
+          `Extracting pages ${chunk.startPage}–${chunk.endPage} of ${chunk.totalPages} (${(chunk.sizeBytes / 1024 / 1024).toFixed(2)} MB)…`,
+        );
+        const formData = new FormData();
+        formData.append(
+          'file',
+          new File([chunk.blob], `${file.name}-p${chunk.startPage}-${chunk.endPage}.pdf`, {
+            type: 'application/pdf',
+          }),
+        );
+
+        const res = await fetch('/api/process-pdf/extract', {
+          method: 'POST',
+          credentials: 'same-origin',
+          body: formData,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error || `Extraction failed on pages ${chunk.startPage}–${chunk.endPage}.`);
+        }
+
+        const data = (await res.json()) as {
+          questions: Array<{
+            question: string;
+            options: QuestionOptions;
+            correctOption: OptionKey | null;
+            extractedAnswerKey: OptionKey | null;
+            hasDiagramWarning: boolean;
+          }>;
+        };
+
+        for (const q of data.questions) {
+          const idx = extracted.length;
+          extracted.push({
+            id: `q_${String(idx + 1).padStart(4, '0')}`,
+            order: idx,
+            question: q.question,
+            options: q.options,
+            correctOption: q.correctOption ?? null,
+            extractedAnswerKey: q.extractedAnswerKey ?? null,
+            keyConflict: false,
+            solution: '*Solution pending generation*',
+            solutionStatus: 'pending',
+            hasDiagramWarning: Boolean(q.hasDiagramWarning),
+          });
+        }
+      }
+
+      if (extracted.length === 0) {
+        throw new Error('No multiple-choice questions were detected in this PDF.');
+      }
+
+      let finalQuestions = extracted;
+
+      if (!extractOnly) {
+        const batchSize = 10;
+        const solvedAll: DraftQuestion[] = [];
+
+        for (let i = 0; i < extracted.length; i += batchSize) {
+          const slice = extracted.slice(i, i + batchSize);
+          setProgressStep(
+            `Generating solutions ${i + 1}–${Math.min(i + batchSize, extracted.length)} of ${extracted.length}…`,
+          );
+          const solveRes = await fetch('/api/process-pdf/solve', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              questions: slice.map(q => ({
+                id: q.id,
+                question: q.question,
+                options: q.options,
+                correctOption: q.correctOption,
+                extractedAnswerKey: q.extractedAnswerKey,
+                hasDiagramWarning: q.hasDiagramWarning,
+              })),
+            }),
+          });
+
+          if (!solveRes.ok) {
+            const body = (await solveRes.json().catch(() => ({}))) as { error?: string };
+            setUploadError(
+              `Extracted all ${extracted.length} questions, but solution batch ${i / batchSize + 1} failed: ${body.error || solveRes.status}. You can still review and save as draft now.`,
+            );
+            solvedAll.push(...extracted.slice(i));
+            break;
+          }
+
+          const solveData = (await solveRes.json()) as { questions: DraftQuestion[] };
+          // Merge by explicit index/id to preserve order even with duplicate question text
+          solveData.questions.forEach((sq, offset) => {
+            const orig = slice[offset];
+            solvedAll.push({
+              ...orig,
+              correctOption: sq.correctOption,
+              keyConflict: sq.keyConflict,
+              solution: sq.solution,
+              solutionStatus: sq.solutionStatus,
+              hasDiagramWarning: orig.hasDiagramWarning || sq.hasDiagramWarning,
+              generationMeta: sq.generationMeta,
+            });
+          });
+        }
+        finalQuestions = solvedAll;
+      }
+
+      setStagedQuestions(finalQuestions);
+      setStagedFileName(file.name);
+      setStagedPageCount(chunks[0]?.totalPages ?? 0);
+      if (!title.trim()) setTitle(file.name.replace(/\.pdf$/i, ''));
+      setProgressStep('');
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'PDF processing failed.');
+      setProgressStep('');
+    } finally {
+      setIngesting(false);
+    }
+  };
+
+  const handleSavePaper = async (publishImmediately: boolean) => {
+    if (!stagedQuestions || stagedQuestions.length === 0) return;
+    setSavingDraft(true);
+    setUploadError(null);
+    try {
+      const parsedDuration = Number(durationMin);
+      const res = await fetch('/api/save-quiz', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: title.trim() || stagedFileName.replace(/\.pdf$/i, '') || 'Untitled Paper',
+          status: publishImmediately ? 'published' : 'draft',
+          subject,
+          chapter: chapter.trim() || undefined,
+          difficulty,
+          defaultDurationMin:
+            Number.isFinite(parsedDuration) && parsedDuration > 0 ? Math.floor(parsedDuration) : undefined,
+          sourceMeta: {
+            fileName: stagedFileName,
+            pageCount: stagedPageCount || undefined,
+            ingestionMethod: 'pdf-chunks',
+          },
+          questions: stagedQuestions,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { quizId?: string; error?: string };
+      if (!res.ok || !data.quizId) {
+        throw new Error(data.error || 'Failed to save paper.');
+      }
+
+      setSavedNotice({
+        id: data.quizId,
+        title: title.trim() || 'Untitled Paper',
+        status: publishImmediately ? 'published' : 'draft',
+      });
+      setStagedQuestions(null);
+      setFile(null);
+      setTitle('');
+      setChapter('');
+      fetchPapers();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to save paper.');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleRename = async (id: string) => {
+    if (!newTitle.trim()) return;
+    setBusyPaperId(id);
+    try {
+      const res = await fetch(`/api/quiz/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newTitle.trim() }),
+      });
+      if (res.ok) {
+        setPapers(prev => prev.map(p => (p.id === id ? { ...p, title: newTitle.trim() } : p)));
         setEditingId(null);
       }
-    } catch (err) {
-      console.error('Failed to rename quiz:', err);
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleTogglePublish = async (paper: PaperMeta) => {
+    const nextStatus = paper.status === 'published' ? 'draft' : 'published';
+    setBusyPaperId(paper.id);
+    try {
+      const res = await fetch(`/api/quiz/${encodeURIComponent(paper.id)}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        setPapers(prev => prev.map(p => (p.id === paper.id ? { ...p, status: nextStatus } : p)));
+      }
+    } finally {
+      setBusyPaperId(null);
     }
   };
 
   const handleDelete = async (id: string) => {
+    setBusyPaperId(id);
     try {
-      const res = await fetch(`/api/quiz/${id}`, {
+      const res = await fetch(`/api/quiz/${encodeURIComponent(id)}`, {
         method: 'DELETE',
+        credentials: 'same-origin',
       });
       if (res.ok) {
-        setQuizzes(quizzes.filter(q => q.id !== id));
-        setIsDeletingId(null);
+        setPapers(prev => prev.filter(p => p.id !== id));
+        setDeletingId(null);
       }
-    } catch (err) {
-      console.error('Failed to delete quiz:', err);
+    } finally {
+      setBusyPaperId(null);
     }
   };
 
+  const handleGenerateMissing = async (paperId: string) => {
+    setGeneratingSolutionsId(paperId);
+    try {
+      const detailRes = await fetch(`/api/quiz/${encodeURIComponent(paperId)}`, {
+        credentials: 'same-origin',
+      });
+      if (!detailRes.ok) throw new Error('Failed to load paper details.');
+      const detail = (await detailRes.json()) as { questions: DraftQuestion[] };
+      const pending = detail.questions.filter(
+        q => q.solutionStatus === 'pending' || q.solutionStatus === 'error',
+      );
+      if (pending.length === 0) {
+        alert('All questions in this paper already have solutions.');
+        return;
+      }
+
+      for (let i = 0; i < pending.length; i += 10) {
+        const chunk = pending.slice(i, i + 10);
+        const solveRes = await fetch('/api/process-pdf/solve', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            questions: chunk.map(q => ({
+              id: q.id,
+              question: q.question,
+              options: q.options,
+              correctOption: q.correctOption,
+              extractedAnswerKey: q.extractedAnswerKey,
+              hasDiagramWarning: q.hasDiagramWarning,
+            })),
+          }),
+        });
+        if (!solveRes.ok) {
+          const body = (await solveRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error || 'Solution generation failed.');
+        }
+        const solvedData = (await solveRes.json()) as { questions: DraftQuestion[] };
+        // Patch each question individually by its exact ID (no string matching!)
+        for (let idx = 0; idx < chunk.length; idx++) {
+          const target = chunk[idx];
+          const solved = solvedData.questions[idx];
+          if (!solved) continue;
+          await fetch(
+            `/api/quiz/${encodeURIComponent(paperId)}/questions/${encodeURIComponent(target.id)}`,
+            {
+              method: 'PATCH',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                correctOption: solved.correctOption,
+                keyConflict: solved.keyConflict,
+                solution: solved.solution,
+                solutionStatus: solved.solutionStatus,
+                hasDiagramWarning: target.hasDiagramWarning || solved.hasDiagramWarning,
+                generationMeta: solved.generationMeta,
+              }),
+            },
+          );
+        }
+      }
+      fetchPapers();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to generate solutions.');
+    } finally {
+      setGeneratingSolutionsId(null);
+    }
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-indigo-400 animate-spin" />
+      </div>
+    );
+  }
+
   if (!isAuthorized) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-50 flex items-center justify-center p-4">
-        <div className="absolute inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.9 }}
+      <div className="min-h-screen bg-slate-950 text-slate-50 flex items-center justify-center p-4 relative">
+        <div className="fixed inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="relative z-10 max-w-md w-full bg-white/[0.02] border border-white/10 rounded-3xl p-8 backdrop-blur-xl shadow-2xl"
+          className="relative z-10 max-w-md w-full rounded-3xl border border-white/10 bg-white/[0.03] p-8 backdrop-blur-xl shadow-2xl space-y-6"
         >
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 bg-indigo-500/10 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-indigo-500/20">
-              <Sparkles className="w-8 h-8 text-indigo-400" />
-            </div>
-            <h1 className="text-2xl font-bold">Admin Access</h1>
-            <p className="text-slate-400 mt-2">Enter the admin password to continue.</p>
+          <div className="flex items-center justify-between">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Papers
+            </Link>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-indigo-300">
+              Admin Studio
+            </span>
           </div>
+
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mx-auto">
+              <Lock className="w-7 h-7 text-indigo-300" />
+            </div>
+            <h1 className="text-2xl font-bold text-white">Admin Sign In</h1>
+            <p className="text-sm text-slate-300">
+              Sign in with your server-configured admin password.
+            </p>
+          </div>
+
+          {!authConfigured && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              <span>{authConfigMsg || 'ADMIN_PASSWORD and SESSION_SECRET must be configured on the server.'}</span>
+            </div>
+          )}
+
           <form onSubmit={handleLogin} className="space-y-4">
-            <input
-              type="password"
-              placeholder="Admin Password"
-              value={passwordInput}
-              onChange={(e) => setPasswordInput(e.target.value)}
-              className={`w-full px-4 py-3 bg-white/5 border rounded-xl text-white outline-none transition-all ${authError ? 'border-red-500' : 'border-white/10 focus:border-indigo-500'}`}
-              autoFocus
-            />
-            {authError && <p className="text-red-400 text-sm">Incorrect password. Please try again.</p>}
-            <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-medium transition-colors">
-              Enter Dashboard
+            <div className="space-y-1.5">
+              <label htmlFor="admin-password" className="block text-xs font-medium text-slate-200">
+                Admin Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={passwordInput}
+                  onChange={e => setPasswordInput(e.target.value)}
+                  placeholder="Enter admin password"
+                  autoComplete="current-password"
+                  className="w-full px-4 py-3 pr-11 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword(prev => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {authError && (
+              <p role="alert" className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginBusy || !authConfigured}
+              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm transition-colors inline-flex items-center justify-center gap-2"
+            >
+              {loginBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+              Sign In
             </button>
           </form>
         </motion.div>
@@ -145,481 +595,508 @@ export default function AdminPage() {
     );
   }
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-      setError(null);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const droppedFile = e.dataTransfer.files[0];
-      if (droppedFile.type === 'application/pdf') {
-        setFile(droppedFile);
-        setError(null);
-      } else {
-        setError('Please upload a PDF file.');
-      }
-    }
-  };
-
-  const fileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const base64 = reader.result.split(',')[1];
-          resolve(base64);
-        } else {
-          reject(new Error('Failed to read file'));
-        }
-      };
-      reader.onerror = error => reject(error);
-    });
-  };
-
-  const handleUpload = async () => {
-    if (!file) return;
-
-    setLoading(true);
-    setError(null);
-    setProgressStep('Reading PDF file...');
-
-    try {
-      const base64Data = await fileToBase64(file);
-      
-      // Phase 1: Extraction
-      setProgressStep('Extracting questions from PDF...');
-      
-      const extractRes = await fetch('/api/process-pdf/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          base64Data,
-          fileName: file.name
-        })
-      });
-
-      if (!extractRes.ok) {
-        const text = await extractRes.text();
-        throw new Error(`Extraction failed (${extractRes.status}): ${text.substring(0, 100)}`);
-      }
-
-      const extractData = await extractRes.json();
-      const extractedQuestions = extractData.questions;
-
-      let questions = [];
-
-      if (extractOnly) {
-        questions = extractedQuestions.map((q: any) => ({
-          ...q,
-          solution: "*Solution pending generation*",
-        }));
-      } else {
-        // Phase 2: Solution Generation (with client-side batching to avoid timeouts)
-        const allSolvedQuestions = [];
-        const solveChunkSize = 10; // Process 10 questions per API call to reduce wait time
-        
-        const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-        for (let i = 0; i < extractedQuestions.length; i += solveChunkSize) {
-          if (i > 0) {
-            await sleep(5000); // Wait 5 seconds between batch calls
-          }
-          
-          const chunk = extractedQuestions.slice(i, i + solveChunkSize);
-          setProgressStep(`Generating solutions: ${i + 1}-${Math.min(i + solveChunkSize, extractedQuestions.length)} of ${extractedQuestions.length}...`);
-
-          const solveRes = await fetch('/api/process-pdf/solve', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              questions: chunk
-            })
-          });
-
-          if (!solveRes.ok) {
-            const text = await solveRes.text();
-            throw new Error(`Solving failed at batch ${i/solveChunkSize + 1} (${solveRes.status}): ${text.substring(0, 100)}`);
-          }
-
-          const solveData = await solveRes.json();
-          allSolvedQuestions.push(...solveData.questions);
-        }
-
-        questions = allSolvedQuestions;
-      }
-
-      setProgressStep(`Found ${questions.length} questions. Saving quiz...`);
-
-      // Save the generated quiz
-      const saveRes = await fetch('/api/save-quiz', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ 
-          title: title || file.name.replace('.pdf', ''),
-          questions 
-        }),
-      });
-
-      if (!saveRes.ok) {
-        const text = await saveRes.text();
-        throw new Error(`Saving failed (${saveRes.status}): ${text.substring(0, 100)}`);
-      }
-
-      const saveData = await saveRes.json();
-
-      setProgressStep('Done! Refreshing quiz list...');
-      fetchQuizzes();
-      setLoading(false);
-      setFile(null);
-      setTitle('');
-      
-      setTimeout(() => {
-        setProgressStep('');
-      }, 2000);
-
-    } catch (err: any) {
-      console.error('Upload error:', err);
-      setError(err.message || 'An error occurred while processing the PDF.');
-      setLoading(false);
-      setProgressStep('');
-    }
-  };
-
-  const handleGenerateSolutions = async (id: string) => {
-    if (!confirm("This will generate missing solutions for this quiz. Proceed?")) return;
-    setGeneratingSolutionsId(id);
-    try {
-      const res = await fetch(`/api/quiz/${id}`);
-      if (!res.ok) throw new Error("Failed to fetch quiz details.");
-      const data = await res.json();
-      const questions = data.questions || [];
-      
-      const questionsToSolve = questions.filter(
-        (q: any) => !q.solution || q.solution === "*Solution pending generation*" || q.solution.includes("Error generating solution")
-      );
-      
-      if (questionsToSolve.length === 0) {
-        alert("All questions already have solutions!");
-        setGeneratingSolutionsId(null);
-        return;
-      }
-      
-      const solveChunkSize = 10;
-      const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-      let solvedMap = new Map();
-      
-      for (let i = 0; i < questionsToSolve.length; i += solveChunkSize) {
-        if (i > 0) await sleep(5000);
-        const chunk = questionsToSolve.slice(i, i + solveChunkSize);
-        const solveRes = await fetch('/api/process-pdf/solve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ questions: chunk })
-        });
-        
-        if (!solveRes.ok) {
-          const text = await solveRes.text();
-          throw new Error(`Solving failed (${solveRes.status}): ${text.substring(0, 100)}`);
-        }
-        
-        const solveData = await solveRes.json();
-        solveData.questions.forEach((sq: any) => {
-           solvedMap.set(sq.question, sq);
-        });
-      }
-      
-      const updatedQuestions = questions.map((q: any) => {
-        if (solvedMap.has(q.question)) {
-          return solvedMap.get(q.question);
-        }
-        return q;
-      });
-      
-      const patchRes = await fetch(`/api/quiz/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: updatedQuestions }),
-      });
-      
-      if (!patchRes.ok) throw new Error("Failed to save updated solutions.");
-      
-      alert("Solutions generated successfully!");
-    } catch (err: any) {
-      console.error(err);
-      alert(`Failed to generate solutions: ${err.message}`);
-    } finally {
-      setGeneratingSolutionsId(null);
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-50 selection:bg-indigo-500/30 flex flex-col items-center py-12 px-4 relative">
-      {/* Background Pattern */}
-      <div className="absolute inset-0 z-0 opacity-[0.03] bg-grid-slate-100 pointer-events-none" />
-      
-      {/* Ambient glowing orbs */}
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-indigo-600/10 blur-[150px] pointer-events-none" />
-      <div className="absolute bottom-0 left-0 w-[500px] h-[500px] rounded-full bg-blue-600/10 blur-[150px] pointer-events-none" />
-
-      <div className="w-full max-w-4xl space-y-8 sm:space-y-12 relative z-10">
-        <motion.div 
-          initial={{ opacity: 0, y: 20, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-8 backdrop-blur-xl"
-        >
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <Link href="/" className="text-slate-400 hover:text-white flex items-center text-sm font-medium transition-colors sm:self-auto self-start">
-              <ArrowLeft className="w-4 h-4 mr-1.5" /> Home
-            </Link>
-            <div className="flex items-center space-x-3 w-full sm:w-auto overflow-x-auto pb-2 sm:pb-0">
-              <Link href="/admin/reports" className="bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center hover:bg-orange-500/20 transition-all shadow-sm">
-                <AlertCircle className="w-3.5 h-3.5 mr-1.5" />
-                Reports
-              </Link>
-              <div className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold px-4 py-1.5 rounded-full uppercase tracking-wider flex items-center">
-                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-                Admin Portal
-              </div>
-            </div>
-          </div>
-
-          <div className="text-center space-y-3">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-500/10 text-indigo-400 mb-2 ring-1 ring-inset ring-indigo-500/20 shadow-inner">
-              <FileText className="w-8 h-8" />
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight text-white">Upload DPP PDF</h1>
-          </div>
-
-          <div className="space-y-5">
-            <div>
-              <label htmlFor="title" className="block text-sm font-medium text-slate-300 mb-2">
-                Quiz Title (Optional)
-              </label>
-              <input
-                type="text"
-                id="title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Physics Chapter 1 DPP"
-                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
-              />
-            </div>
-
-            <label className="flex items-center space-x-3 cursor-pointer p-4 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
-              <input
-                type="checkbox"
-                checked={extractOnly}
-                onChange={(e) => setExtractOnly(e.target.checked)}
-                className="w-5 h-5 rounded border-white/10 text-indigo-500 focus:ring-indigo-500 bg-white/5 cursor-pointer accent-indigo-500"
-              />
-              <div>
-                <span className="text-sm font-medium text-slate-200 block">Extract Only (Fast Mode)</span>
-                <span className="text-xs text-slate-500">Skips generating solutions. You can generate them later.</span>
-              </div>
-            </label>
-
-            <div 
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-              className={`border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-300 relative overflow-hidden group ${
-                file ? 'border-indigo-500 bg-indigo-500/5' : 'border-white/10 hover:border-indigo-500/50 hover:bg-white/5'
-              }`}
+    <div className="min-h-screen bg-slate-950 text-slate-50 px-4 sm:px-8 py-8 sm:py-10 overflow-x-clip">
+      <div className="max-w-5xl mx-auto space-y-8">
+        {/* Top Admin Header */}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 shrink-0"
             >
-              <input 
-                type="file" 
-                accept="application/pdf" 
-                onChange={handleFileChange} 
-                className="hidden" 
-                id="file-upload" 
-                disabled={loading}
-              />
-              <label 
-                htmlFor="file-upload"
-                className={`cursor-pointer flex flex-col items-center justify-center space-y-4 ${loading ? 'pointer-events-none opacity-50' : ''}`}
+              <ArrowLeft className="w-3.5 h-3.5" /> Papers
+            </Link>
+            <h1 className="text-lg sm:text-xl font-bold text-white truncate">Admin Studio</h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/admin/reports"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 text-orange-200 text-xs font-semibold transition-colors"
+            >
+              <AlertCircle className="w-3.5 h-3.5" />
+              Reports
+              {pendingReportsCount !== null && pendingReportsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-slate-950 text-[10px] font-bold">
+                  {pendingReportsCount}
+                </span>
+              )}
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-medium transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+          </div>
+        </header>
+
+        {/* Saved notice */}
+        {savedNotice && (
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-emerald-100">
+              Saved <strong>{savedNotice.title}</strong> as <strong className="uppercase">{savedNotice.status}</strong>.
+            </p>
+            <div className="flex gap-2">
+              <Link
+                href={`/admin/quiz/${savedNotice.id}`}
+                className="px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
               >
-                {file ? (
-                  <>
-                    <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center">
-                      <CheckCircle2 className="w-8 h-8 text-indigo-400" />
-                    </div>
-                    <div>
-                      <div className="text-indigo-300 font-medium text-lg">{file.name}</div>
-                      <div className="text-slate-500 text-sm mt-1">{(file.size / 1024 / 1024).toFixed(2)} MB PDF Document</div>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                      <Upload className="w-8 h-8 text-slate-400 group-hover:text-indigo-400 transition-colors" />
-                    </div>
-                    <div>
-                      <div className="text-slate-200 font-medium text-lg">Click to upload or drag & drop</div>
-                      <div className="text-slate-500 text-sm mt-1">PDF files only (max 50MB recommended)</div>
-                    </div>
-                  </>
-                )}
-              </label>
+                Edit Questions
+              </Link>
+              <Link
+                href={`/quiz/${savedNotice.id}`}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+              >
+                Open Paper
+              </Link>
             </div>
+          </div>
+        )}
+
+        {/* Upload & Extract Card */}
+        <section className="rounded-3xl border border-white/10 bg-white/[0.025] p-5 sm:p-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-white">Upload DPP PDF</h2>
+              <p className="text-xs text-slate-300">
+                Split into safe page chunks in your browser before extraction. Review before publishing.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="paper-title" className="text-xs font-medium text-slate-200 block">
+                Paper Title
+              </label>
+              <input
+                id="paper-title"
+                type="text"
+                value={title}
+                onChange={e => setTitle(e.target.value)}
+                placeholder="e.g., Rotational Motion DPP-03"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-sm text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="paper-subject" className="text-xs font-medium text-slate-200 block">
+                Subject
+              </label>
+              <select
+                id="paper-subject"
+                value={subject}
+                onChange={e => setSubject(e.target.value as Subject)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-sm text-white outline-none focus:border-indigo-500"
+              >
+                <option value="physics">Physics</option>
+                <option value="chemistry">Chemistry</option>
+                <option value="math">Mathematics</option>
+                <option value="biology">Biology</option>
+                <option value="mixed">Mixed</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="paper-difficulty" className="text-xs font-medium text-slate-200 block">
+                Difficulty
+              </label>
+              <select
+                id="paper-difficulty"
+                value={difficulty}
+                onChange={e => setDifficulty(e.target.value as Difficulty)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-sm text-white outline-none focus:border-indigo-500"
+              >
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+                <option value="mixed">Mixed</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="paper-chapter" className="text-xs font-medium text-slate-200 block">
+                Chapter / Topic (optional)
+              </label>
+              <input
+                id="paper-chapter"
+                type="text"
+                value={chapter}
+                onChange={e => setChapter(e.target.value)}
+                placeholder="e.g., Electrostatics"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-sm text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label htmlFor="paper-duration" className="text-xs font-medium text-slate-200 block">
+                Default Timer in Minutes (optional)
+              </label>
+              <input
+                id="paper-duration"
+                type="number"
+                min={1}
+                max={360}
+                value={durationMin}
+                onChange={e => setDurationMin(e.target.value)}
+                placeholder="Auto (3 min / question)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-sm text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 p-4 rounded-xl bg-white/[0.03] border border-white/10 cursor-pointer hover:bg-white/[0.06] transition-colors">
+            <input
+              type="checkbox"
+              checked={extractOnly}
+              onChange={e => setExtractOnly(e.target.checked)}
+              className="w-4 h-4 mt-0.5 rounded accent-indigo-500"
+            />
+            <div>
+              <span className="text-sm font-medium text-slate-100 block">Extract Only (Fast Mode)</span>
+              <span className="text-xs text-slate-300">
+                Skip AI solution generation now; generate missing solutions later per paper.
+              </span>
+            </div>
+          </label>
+
+          <div
+            onDragOver={e => e.preventDefault()}
+            onDrop={e => {
+              e.preventDefault();
+              const dropped = e.dataTransfer.files?.[0];
+              if (dropped?.type === 'application/pdf') {
+                setFile(dropped);
+                setUploadError(null);
+              } else {
+                setUploadError('Please upload a valid PDF file.');
+              }
+            }}
+            className={`border-2 border-dashed rounded-2xl p-8 text-center transition-colors ${
+              file ? 'border-indigo-400 bg-indigo-500/10' : 'border-white/15 hover:border-indigo-400/60'
+            }`}
+          >
+            <input
+              id="pdf-file-input"
+              type="file"
+              accept="application/pdf"
+              disabled={ingesting}
+              onChange={e => {
+                setFile(e.target.files?.[0] ?? null);
+                setUploadError(null);
+              }}
+              className="hidden"
+            />
+            <label
+              htmlFor="pdf-file-input"
+              className={`cursor-pointer flex flex-col items-center gap-3 ${ingesting ? 'opacity-50 pointer-events-none' : ''}`}
+            >
+              {file ? (
+                <>
+                  <CheckCircle2 className="w-8 h-8 text-indigo-300" />
+                  <span className="text-sm font-semibold text-white break-all">{file.name}</span>
+                  <span className="text-xs text-slate-300">
+                    {(file.size / 1024 / 1024).toFixed(2)} MB • Validated in chunks before upload
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-8 h-8 text-slate-300" />
+                  <span className="text-sm font-medium text-white">Click to upload or drag &amp; drop a PDF</span>
+                  <span className="text-xs text-slate-400">
+                    Automatically split into small page chunks to prevent memory/payload failures
+                  </span>
+                </>
+              )}
+            </label>
           </div>
 
           <AnimatePresence>
-            {error && (
-              <motion.div 
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="flex items-center space-x-3 text-red-400 bg-red-500/10 border border-red-500/20 p-4 rounded-xl text-sm"
+            {uploadError && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                role="alert"
+                className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200 flex items-start gap-2.5"
               >
-                <AlertCircle className="w-5 h-5 shrink-0" />
-                <span>{error}</span>
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                <span>{uploadError}</span>
               </motion.div>
             )}
-
-            {loading && (
-              <motion.div 
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                className="bg-indigo-500/10 border border-indigo-500/20 p-4 rounded-xl flex flex-col items-center justify-center space-y-3"
+            {ingesting && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-4 flex items-center justify-center gap-3 text-sm text-indigo-200"
               >
-                <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
-                <p className="text-indigo-300 text-sm font-medium animate-pulse">{progressStep}</p>
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>{progressStep || 'Processing PDF…'}</span>
               </motion.div>
             )}
           </AnimatePresence>
 
           <button
-            onClick={handleUpload}
-            disabled={!file || loading}
-            className="relative w-full overflow-hidden flex items-center justify-center py-4 px-4 rounded-xl text-white font-medium bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed transition-all duration-300 shadow-lg shadow-indigo-500/25"
+            type="button"
+            disabled={!file || ingesting}
+            onClick={handleExtractAndStage}
+            className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-300/70 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2"
           >
-            {loading ? (
-              <span className="flex items-center">
-                Processing PDF...
-              </span>
-            ) : (
-              <span className="flex items-center">
-                <Sparkles className="w-5 h-5 mr-2" />
-                Generate Magic Quiz
+            <Sparkles className="w-4 h-4" />
+            {ingesting ? 'Extracting…' : 'Extract & Preview Questions'}
+          </button>
+        </section>
+
+        {/* Preview Before Publish */}
+        {stagedQuestions && (
+          <section className="rounded-3xl border border-indigo-500/30 bg-indigo-500/[0.04] p-5 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-white">
+                  Preview Extracted Paper ({stagedQuestions.length} Questions)
+                </h2>
+                <p className="text-xs text-slate-300">
+                  Review conflicts and diagram flags before saving. Defaults to Draft so students never see unreviewed output.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStagedQuestions(null)}
+                className="text-xs text-slate-300 hover:text-white underline"
+              >
+                Discard Preview
+              </button>
+            </div>
+
+            <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+              {stagedQuestions.map((q, idx) => (
+                <div
+                  key={q.id}
+                  className="rounded-2xl border border-white/10 bg-slate-900/80 p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-indigo-300">Q{idx + 1}</span>
+                    <span className="px-2 py-0.5 rounded bg-white/10 text-slate-200">
+                      Key: {q.correctOption ?? 'None'}
+                    </span>
+                    {q.keyConflict && (
+                      <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-200 border border-red-500/40 font-semibold">
+                        Key Conflict
+                      </span>
+                    )}
+                    {q.hasDiagramWarning && (
+                      <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 font-semibold">
+                        Diagram Flag
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-slate-300 capitalize">
+                      {q.solutionStatus}
+                    </span>
+                  </div>
+                  <div className="text-sm text-slate-100">
+                    <MathMarkdown content={q.question} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-3 justify-end pt-2 border-t border-white/10">
+              <button
+                type="button"
+                disabled={savingDraft}
+                onClick={() => handleSavePaper(false)}
+                className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                {savingDraft && <Loader2 className="w-4 h-4 animate-spin" />}
+                Save as Draft
+              </button>
+              <button
+                type="button"
+                disabled={savingDraft}
+                onClick={() => handleSavePaper(true)}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <Globe className="w-4 h-4" />
+                Save &amp; Publish
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Manage Papers */}
+        <section className="rounded-3xl border border-white/10 bg-white/[0.025] p-5 sm:p-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-white/10">
+            <h2 className="text-xl font-bold text-white">Manage Papers</h2>
+            {!loadingPapers && !papersError && (
+              <span className="text-xs font-semibold text-slate-300 bg-white/5 border border-white/10 px-3 py-1 rounded-full">
+                {papers.length} Total
               </span>
             )}
-          </button>
-        </motion.div>
-
-        {/* Manage Quizzes Section */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="bg-white/[0.02] border border-white/10 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 backdrop-blur-xl"
-        >
-          <div className="flex items-center justify-between border-b border-white/5 pb-6">
-            <h2 className="text-2xl font-bold text-white">Manage Quizzes</h2>
-            <div className="text-xs font-semibold text-slate-500 bg-white/5 px-3 py-1.5 rounded-full border border-white/5">
-              {quizzes.length} Total
-            </div>
           </div>
 
-          {loadingQuizzes ? (
+          {loadingPapers ? (
             <div className="flex justify-center py-10">
-              <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+              <Loader2 className="w-7 h-7 text-indigo-400 animate-spin" />
             </div>
-          ) : quizzes.length === 0 ? (
-            <div className="text-center py-10 text-slate-500">
-              No quizzes available to manage.
+          ) : papersError ? (
+            <div className="rounded-2xl border border-red-500/25 bg-red-500/10 p-6 text-center space-y-3">
+              <p className="text-sm text-red-200">{papersError}</p>
+              <button
+                type="button"
+                onClick={fetchPapers}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Retry
+              </button>
             </div>
+          ) : papers.length === 0 ? (
+            <p className="text-center py-10 text-sm text-slate-300">No papers created yet.</p>
           ) : (
-            <div className="divide-y divide-white/5">
-              {quizzes.map((quiz) => (
-                <div key={quiz.id} className="py-4 flex items-center justify-between group">
-                  <div className="flex-grow mr-4">
-                    {editingId === quiz.id ? (
-                      <div className="flex items-center space-x-2">
+            <div className="divide-y divide-white/10">
+              {papers.map(paper => (
+                <div
+                  key={paper.id}
+                  className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {editingId === paper.id ? (
+                      <div className="flex items-center gap-2">
                         <input
                           type="text"
                           value={newTitle}
-                          onChange={(e) => setNewTitle(e.target.value)}
-                          className="flex-grow bg-white/10 border border-indigo-500 rounded px-3 py-1 text-white outline-none focus:ring-1 focus:ring-indigo-500"
-                          autoFocus
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleRename(quiz.id);
+                          onChange={e => setNewTitle(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') handleRename(paper.id);
                             if (e.key === 'Escape') setEditingId(null);
                           }}
+                          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-900 border border-indigo-500 text-sm text-white outline-none"
+                          autoFocus
                         />
-                        <button 
-                          onClick={() => handleRename(quiz.id)}
-                          className="p-1.5 text-green-400 hover:bg-green-400/10 rounded-md transition-colors"
+                        <button
+                          type="button"
+                          aria-label="Confirm rename"
+                          onClick={() => handleRename(paper.id)}
+                          className="p-1.5 rounded-lg text-emerald-300 hover:bg-emerald-500/10"
                         >
                           <Check className="w-4 h-4" />
                         </button>
-                        <button 
+                        <button
+                          type="button"
+                          aria-label="Cancel rename"
                           onClick={() => setEditingId(null)}
-                          className="p-1.5 text-red-400 hover:bg-red-400/10 rounded-md transition-colors"
+                          className="p-1.5 rounded-lg text-red-300 hover:bg-red-500/10"
                         >
                           <X className="w-4 h-4" />
                         </button>
                       </div>
                     ) : (
-                      <div className="flex flex-col">
-                        <h3 className="text-lg font-medium text-slate-200">{quiz.title}</h3>
-                        <p className="text-xs text-slate-500">
-                          {quiz.questionCount} Questions • {new Date(quiz.createdAt).toLocaleDateString()}
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/admin/quiz/${paper.id}`}
+                            className="text-base font-semibold text-white hover:text-indigo-300 transition-colors truncate"
+                          >
+                            {paper.title}
+                          </Link>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                              paper.status === 'published'
+                                ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30'
+                                : 'bg-amber-500/15 text-amber-200 border-amber-500/30'
+                            }`}
+                          >
+                            {paper.status}
+                          </span>
+                          {paper.keyConflictCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-200 border border-red-500/30">
+                              {paper.keyConflictCount} conflict{paper.keyConflictCount === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-300">
+                          {paper.subject.toUpperCase()} • {paper.solvedCount}/{paper.questionCount} solved •{' '}
+                          {new Date(paper.createdAt).toLocaleDateString()}
                         </p>
-                      </div>
+                      </>
                     )}
                   </div>
-                  
-                  <div className="flex items-center space-x-2">
-                    {isDeletingId === quiz.id ? (
-                      <div className="flex items-center bg-red-500/10 border border-red-500/20 rounded-lg p-1">
-                        <span className="text-xs text-red-400 px-2 font-medium">Confirm?</span>
-                        <button 
-                          onClick={() => handleDelete(quiz.id)}
-                          className="p-1.5 bg-red-500 text-white rounded-md hover:bg-red-600 transition-colors shadow-sm"
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {deletingId === paper.id ? (
+                      <div className="flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 rounded-lg px-2 py-1">
+                        <span className="text-xs text-red-200">Delete?</span>
+                        <button
+                          type="button"
+                          disabled={busyPaperId === paper.id}
+                          onClick={() => handleDelete(paper.id)}
+                          className="p-1 rounded bg-red-600 text-white hover:bg-red-500"
+                          aria-label="Confirm delete paper"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                        <button 
-                          onClick={() => setIsDeletingId(null)}
-                          className="p-1.5 text-slate-400 hover:text-white transition-colors"
+                        <button
+                          type="button"
+                          onClick={() => setDeletingId(null)}
+                          aria-label="Cancel delete"
+                          className="p-1 text-slate-300 hover:text-white"
                         >
-                          <X className="w-4 h-4" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    ) : editingId !== quiz.id && (
+                    ) : (
                       <>
-                        <button 
-                          onClick={() => handleGenerateSolutions(quiz.id)}
-                          disabled={generatingSolutionsId !== null}
-                          className="p-2 text-slate-400 hover:text-amber-400 hover:bg-amber-400/10 rounded-xl transition-all disabled:opacity-50"
-                          title="Generate Missing Solutions"
+                        <button
+                          type="button"
+                          disabled={busyPaperId === paper.id}
+                          onClick={() => handleTogglePublish(paper)}
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200"
                         >
-                          {generatingSolutionsId === quiz.id ? (
-                            <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
+                          {paper.status === 'published' ? 'Unpublish' : 'Publish'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={generatingSolutionsId !== null}
+                          onClick={() => handleGenerateMissing(paper.id)}
+                          aria-label={`Generate missing solutions for ${paper.title}`}
+                          title="Generate missing solutions"
+                          className="p-2 rounded-lg text-slate-300 hover:text-amber-300 hover:bg-amber-500/10 disabled:opacity-40"
+                        >
+                          {generatingSolutionsId === paper.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
                           ) : (
                             <Sparkles className="w-4 h-4" />
                           )}
                         </button>
-                        <button 
-                          onClick={() => {
-                            setEditingId(quiz.id);
-                            setNewTitle(quiz.title);
-                          }}
-                          className="p-2 text-slate-400 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-xl transition-all disabled:opacity-50"
-                          title="Rename Quiz"
+                        <Link
+                          href={`/admin/quiz/${paper.id}`}
+                          aria-label={`Edit questions in ${paper.title}`}
+                          title="Edit questions"
+                          className="p-2 rounded-lg text-slate-300 hover:text-indigo-300 hover:bg-indigo-500/10"
                         >
                           <Pencil className="w-4 h-4" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(paper.id);
+                            setNewTitle(paper.title);
+                          }}
+                          aria-label={`Rename ${paper.title}`}
+                          className="px-2 py-1.5 rounded-lg text-[11px] font-medium text-slate-300 hover:text-white hover:bg-white/10"
+                        >
+                          Rename
                         </button>
-                        <button 
-                          onClick={() => setIsDeletingId(quiz.id)}
-                          className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-xl transition-all disabled:opacity-50"
-                          title="Delete Quiz"
+                        <button
+                          type="button"
+                          onClick={() => setDeletingId(paper.id)}
+                          aria-label={`Delete ${paper.title}`}
+                          className="p-2 rounded-lg text-slate-300 hover:text-red-300 hover:bg-red-500/10"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -630,7 +1107,7 @@ export default function AdminPage() {
               ))}
             </div>
           )}
-        </motion.div>
+        </section>
       </div>
     </div>
   );

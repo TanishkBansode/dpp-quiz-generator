@@ -1,8 +1,12 @@
 node_modules/
 .next/
 .vercel/
+.wrangler/
+.open-next/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+backups/
+*.tsbuildinfo
